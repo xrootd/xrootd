@@ -41,6 +41,14 @@ bool ParseProperties(const char *xml, XrdClHttp::WebDavProperties &properties)
     return ParseResponseProperties(response.c_str(), properties);
 }
 
+bool ParseResponseQuota(const char *xml, XrdClHttp::WebDavQuota &quota)
+{
+    TiXmlDocument document;
+    document.Parse(xml);
+    return !document.Error() && XrdClHttp::ParseWebDavResponseQuota(
+        document.RootElement(), quota);
+}
+
 }
 
 TEST(WebDavParserTest, MatchesLocalNamesWithArbitraryPrefixes)
@@ -155,4 +163,27 @@ TEST(WebDavParserTest, CombinesSuccessfulPropertyGroups)
 
     EXPECT_TRUE(properties.m_is_executable);
     EXPECT_EQ(properties.m_size, 123);
+}
+
+TEST(WebDavParserTest, ParsesQuotaWithArbitraryPrefix)
+{
+    XrdClHttp::WebDavQuota quota;
+    ASSERT_TRUE(ParseResponseQuota(
+        "<x:response xmlns:x=\"DAV:\"><x:propstat>"
+        "<x:status>HTTP/1.1 200 OK</x:status><x:prop>"
+        "<x:quota-used-bytes>17</x:quota-used-bytes>"
+        "<x:quota-available-bytes>83</x:quota-available-bytes>"
+        "</x:prop></x:propstat></x:response>", quota));
+    EXPECT_EQ(quota.m_used, 17);
+    EXPECT_EQ(quota.m_available, 83);
+}
+
+TEST(WebDavParserTest, RequiresBothQuotaProperties)
+{
+    XrdClHttp::WebDavQuota quota;
+    EXPECT_FALSE(ParseResponseQuota(
+        "<d:response xmlns:d=\"DAV:\"><d:propstat>"
+        "<d:status>HTTP/1.1 200 OK</d:status><d:prop>"
+        "<d:quota-used-bytes>17</d:quota-used-bytes>"
+        "</d:prop></d:propstat></d:response>", quota));
 }

@@ -135,3 +135,35 @@ XrdClHttp::ParseWebDavResponseProperties(TiXmlElement *response,
     properties = parsed;
     return true;
 }
+
+bool
+XrdClHttp::ParseWebDavResponseQuota(TiXmlElement *response, WebDavQuota &quota)
+{
+    if (!response) return false;
+    for (auto propstat = response->FirstChildElement(); propstat != nullptr;
+         propstat = propstat->NextSiblingElement()) {
+        auto prop = SuccessfulProperties(propstat);
+        if (!prop) continue;
+        bool has_available = false;
+        bool has_used = false;
+        for (auto child = prop->FirstChildElement(); child != nullptr;
+             child = child->NextSiblingElement()) {
+            auto text = child->GetText();
+            if (!text) continue;
+            auto value = trim_view(text);
+            uint64_t parsed = 0;
+            auto result = std::from_chars(value.data(), value.data() + value.size(), parsed);
+            if (result.ec != std::errc() || result.ptr != value.data() + value.size())
+                return false;
+            if (WebDavElementNameEquals(child, "quota-available-bytes")) {
+                quota.m_available = parsed;
+                has_available = true;
+            } else if (WebDavElementNameEquals(child, "quota-used-bytes")) {
+                quota.m_used = parsed;
+                has_used = true;
+            }
+        }
+        if (has_available && has_used) return true;
+    }
+    return false;
+}

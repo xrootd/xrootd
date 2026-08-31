@@ -7,6 +7,7 @@ find_package(CURL REQUIRED)
 
 add_unit_tests(
   SOURCES
+    XrdClHttpClientConfig.cc
     XrdClHttpHeaderBuilderAppendMissing.cc
     XrdClHttpHeaderBuilderEntrySeparation.cc
     XrdClHttpHeaderBuilderForbiddenEntry.cc
