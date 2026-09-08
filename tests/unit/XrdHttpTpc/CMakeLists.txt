@@ -9,6 +9,18 @@ target_link_libraries(XrdHttpTpcUtils
 
 add_unit_tests(SOURCES XrdHttpTpcUtils.cc LIBRARIES XrdHttpTpcUtils)
 
+# The tested code links XrdHttpUtils, which a client-only build does not have
+if(TARGET XrdHttpUtils)
+  add_unit_tests(tpccheck
+    SOURCES
+      XrdHttpTpcTPCCheck.cc
+      ${PROJECT_SOURCE_DIR}/src/XrdHttpTpc/XrdHttpTpcTPCCheck.cc
+    LIBRARIES
+      XrdHttpUtils
+      XrdUtils
+  )
+endif()
+
 # The tested code links XrdServer, which a client-only build does not have
 if(TARGET XrdServer)
   add_unit_tests(stream
