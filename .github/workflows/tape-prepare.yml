@@ -5,9 +5,11 @@ permissions:
 
 on:
   push:
-    branches: [durable-prepare-persist, prep-gpi-fixes]
+    branches: [tape-rest-durable-prepare]
   pull_request:
     paths:
+      - 'src/XrdHttp/**'
+      - 'src/XrdHttpTapeApi/**'
       - 'src/XrdOfs/**'
       - 'src/XrdSciTokens/**'
       - 'tests/**'
@@ -23,7 +25,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Install build dependencies
@@ -40,11 +42,12 @@ jobs:
           cmake --build build -j2 --target xrootd cmsd xrdcp xrdfs \
             XrdOfsPrepPersist-6 XrdOfsPrepGPI-6 XrdOfsPrepPathAuth-6 \
             XrdSec-6 XrdSecunix-6 tests-unit-xrdouc \
-            xrdofs-integration-tests tests-integration-xrdofs-prepare
-      - name: Test durable prepare and path authorization
+            xrdofs-integration-tests tests-integration-xrdofs-prepare \
+            XrdHttp-6 XrdHttpTapeApi-6 XrdOfsPrepTestAuth XrdOfsPrepTestHttpHandler tests-unit-xrdhttptapeapi
+      - name: Test prepare and Tape REST
         run: >-
           ctest --test-dir build
-          -R '^(unit[.]XrdOuc[.]XrdOucBuffPool[.]|integration[.]XrdOfs[.]|end-to-end[.]authz[.]prepare$)'
+          -R '^(unit[.]XrdOuc[.]XrdOucBuffPool[.]|unit[.]XrdHttpTapeApi[.]|integration[.]XrdOfs[.]|end-to-end[.]authz[.]prepare$)'
           --output-on-failure --no-tests=error -j2
       - name: Check installed prepare SDK and package ownership
         run: |
