@@ -729,8 +729,7 @@ int TPCHandler::SendPerfMarker(XrdHttpExtReq &req, TPCLogRecord &rec, std::vecto
 
 int TPCHandler::RunCurlWithUpdates(CURL *curl, XrdHttpExtReq &req, State &state, TPCLogRecord &rec) {
 
-    std::string request_label = TPCRequestManager::TPCRequest::GenerateIdentifier("tpc", req.GetSecEntity().vorg, req.mSciTag);
-    TPCRequestManager::TPCRequest request(request_label, req.mSciTag, curl);
+    TPCRequestManager::TPCRequest request("tpc", curl);
 
     if (!m_request_manager.Produce(request)) {
         std::stringstream ss;
