@@ -727,25 +727,6 @@ int TPCHandler::GetRemoteFileInfoTPCPull(CURL *curl, XrdHttpExtReq &req, uint64_
 /*            T P C H a n d l e r : : S e n d P e r f M a r k e r             */
 /******************************************************************************/
 
-int TPCHandler::SendPerfMarker(XrdHttpExtReq &req, TPCLogRecord &rec, TPC::State &state, std::string desc) {
-    std::stringstream ss;
-    const std::string crlf = "\n";
-    ss << "Perf Marker" << crlf;
-    ss << "Timestamp: " << time(NULL) << crlf;
-    ss << "Stripe Index: 0" << crlf;
-    ss << "Stripe Bytes Transferred: " << state.BytesTransferred() << crlf;
-    ss << "Total Stripe Count: 1" << crlf;
-    if (!desc.empty()) ss << "RemoteConnections: " << desc << crlf;
-    ss << "End" << crlf;
-    rec.bytes_transferred = state.BytesTransferred();
-    logTransferEvent(LogMask::Debug, rec, "PERF_MARKER");
-    return req.ChunkResp(ss.str().c_str(), 0);
-}
-
-/******************************************************************************/
-/*            T P C H a n d l e r : : S e n d P e r f M a r k e r             */
-/******************************************************************************/
-
 int TPCHandler::SendPerfMarker(XrdHttpExtReq &req, TPCLogRecord &rec, TPC::State &state) {
     std::stringstream ss;
     const std::string crlf = "\n";
@@ -862,13 +843,13 @@ int TPCHandler::RunCurlWithUpdates(CURL *curl, XrdHttpExtReq &req, State &state,
 
     while (!request.WaitFor(std::chrono::seconds(m_marker_period))) {
         auto now = time(NULL);
-        std::string conn_desc = request.GetRemoteConnDesc();
         off_t bytes_xfer = state.BytesTransferred();
         if (bytes_xfer > last_advance_bytes) {
             last_advance_bytes = bytes_xfer;
             last_advance_time = now;
         }
-        if (SendPerfMarker(req, rec, state, conn_desc)) {
+        state.SetConnectionDescription(request.GetRemoteConnDesc());
+        if (SendPerfMarker(req, rec, state)) {
             request.Cancel();
             marker_failed = true;
             logTransferEvent(LogMask::Error, rec, "PERFMARKER_FAIL", "Failed to send a perf marker to the TPC client");
