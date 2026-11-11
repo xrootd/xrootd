@@ -221,7 +221,7 @@ void XrdOfsTPCProg::Run()
    XrdXrootdTpcMon::TpcInfo monInfo;
    struct stat Stat;
    const char *clID, *at;
-   char *questSrc, *questLfn, *questDst;
+   char *questSrc, *questLfn;
    int rc;
    bool isIPv4 = false, doMon = Cfg.tpcMon != 0;
    char clBuff[592];
@@ -256,9 +256,11 @@ do{if (doMon)
           }
        monInfo.clID = clID;
 
-       if ((questDst = index(Job->Info.Dst, '?'))) *questDst = 0;
-       if (!XrdOfsOss->Stat(Job->Info.Dst, &Stat)) monInfo.fSize = Stat.st_size;
-       if (questDst) *questDst = '?';
+       // The size of the copy is the size of the destination file. Stat()
+       // takes the logical name: Info.Dst is the physical name, which the
+       // storage system would translate a second time (oss.localroot) and
+       // then not find. The opaque part of Info.Lfn is cut off above.
+       if (!XrdOfsOss->Stat(Job->Info.Lfn, &Stat)) monInfo.fSize = Stat.st_size;
        Cfg.tpcMon->Report(monInfo);
        if (questLfn) *questLfn = '?';
        if (questSrc) *questSrc = '?';
