@@ -50,23 +50,43 @@ XrdVERSIONINFO(XrdHttpGetExtHandler, HttpTPC);
 /*   T P C H a n d l e r : : T P C L o g R e c o r d   D e s t r u c t o r    */
 /******************************************************************************/
   
+// The monitoring record names the local file with a URL. Only the request
+// knows the scheme, the host name and the port which reached this server: it
+// can have several ports, with and without TLS. Thus, take them from the
+// request, and not from the server.
+//
+void TPCHandler::TPCLogRecord::SetLocalURL(XrdHttpExtReq &req)
+{
+   auto host = XrdOucTUtils::caseInsensitiveFind(req.headers, "host");
+   if (host == req.headers.end() || host->second.empty()) return;
+
+   auto prot = XrdOucTUtils::caseInsensitiveFind(req.headers, "xrd-http-prot");
+   localURL  = (prot != req.headers.end() ? prot->second : "http");
+   localURL += "://";
+   localURL += host->second;
+   if (req.resource.empty() || req.resource[0] != '/') localURL += '/';
+   localURL += req.resource;
+}
+
 TPCHandler::TPCLogRecord::~TPCLogRecord()
 {
 // Record monitoring data is enabled
 //
    if (tpcMonitor)
       {XrdXrootdTpcMon::TpcInfo monInfo;
+       // Without the URL of the request, the monitor makes one from the path
+       const std::string &lcl = (localURL.empty() ? local : localURL);
 
        monInfo.clID = clID.c_str();
        monInfo.begT = begT;
        gettimeofday(&monInfo.endT, 0);
 
        if (mTpcType == TpcType::Pull)
-          {monInfo.dstURL = local.c_str();
+          {monInfo.dstURL = lcl.c_str();
            monInfo.srcURL = remote.c_str();
           } else {
            monInfo.dstURL = remote.c_str();
-           monInfo.srcURL = local.c_str();
+           monInfo.srcURL = lcl.c_str();
            monInfo.opts |= XrdXrootdTpcMon::TpcInfo::isaPush;
           }
 

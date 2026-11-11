@@ -74,13 +74,21 @@ private:
             allow_local(false), allow_private(false), mReq(req), pmarkManager(mReq, tpcType), mTpcType(tpcType)
         {
           gettimeofday(&begT, 0); // Set effective start time
+          SetLocalURL(req);
         }
 
        ~TPCLogRecord();
 
+        // Set localURL from the scheme, the Host header and the path of the
+        // request.
+        void SetLocalURL(XrdHttpExtReq &req);
+
         std::string log_prefix;
         std::string local;
         std::string remote;
+        // The URL of the local file as the client named it, for monitoring.
+        // Empty if the request has no Host header.
+        std::string localURL;
         std::string name;
         std::string clID;
         // Keeps the shared CA/CRL store alive for the duration of the transfer.
