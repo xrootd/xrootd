@@ -47,3 +47,11 @@ add_unit_tests(monfile-err-nolfn
   DEFINITIONS MONFILEERR_NO_LFN
   NO_MAIN
 )
+
+# The tests of the g-stream record of a third-party copy start the monitor,
+# whose statics are global to the process, so they have their own executable.
+add_unit_tests(tpcmon
+  SOURCES XrdXrootdTpcMon.cc
+  LIBRARIES XrdServer XrdUtils
+  NO_MAIN
+)
