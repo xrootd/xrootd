@@ -4453,26 +4453,12 @@ void XrdXrootdProtocol::MonAuth()
 
 int XrdXrootdProtocol::rpCheck(char *fn, char **opaque)
 {
-   char *cp;
-
    if (*fn != '/')
       {if (!(XPList.Opts() & XROOTDXP_NOSLASH)) return 1;
        if (  XPList.Opts() & XROOTDXP_NOCGI) {*opaque = 0; return 0;}
       }
 
-   if (!(cp = index(fn, '?'))) *opaque = 0;
-      else {*cp = '\0'; *opaque = cp+1;
-            if (!**opaque) *opaque = 0;
-           }
-
-   if (*fn != '/') return 0;
-
-   while ((cp = index(fn, '/')))
-         {fn = cp+1;
-          if (fn[0] == '.' && fn[1] == '.' && (fn[2] == '/' || fn[2] == '\0'))
-             return 1;
-         }
-   return 0;
+   return XrdOucUtils::rpCheck(fn, opaque);
 }
 
 /******************************************************************************/
@@ -4514,31 +4500,9 @@ int XrdXrootdProtocol::SetSF(kXR_char *fhandle, bool seton)
 
 int XrdXrootdProtocol::Squash(char *fn)
 {
-   char *ofn, *ifn = fn;
-
    if (*fn != '/') return XPList.Opts();
 
-   while(*ifn)
-        {if (*ifn == '/')
-            if (*(ifn+1) == '/'
-            || (*(ifn+1) == '.' && *(ifn+1) && *(ifn+2) == '/')) break;
-         ifn++;
-        }
-
-   if (!*ifn) return XPList.Validate(fn, ifn-fn);
-
-   ofn = ifn;
-   while(*ifn) {*ofn = *ifn++;
-                while(*ofn == '/')
-                   {while(*ifn == '/') ifn++;
-                    if (ifn[0] == '.' && ifn[1] == '/') ifn += 2;
-                       else break;
-                   }
-                ofn++;
-               }
-   *ofn = '\0';
-
-   return XPList.Validate(fn, ofn-fn);
+   return XPList.Validate(fn, XrdOucUtils::Squash(fn));
 }
 
 /******************************************************************************/

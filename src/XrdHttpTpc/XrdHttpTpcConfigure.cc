@@ -199,6 +199,14 @@ bool TPCHandler::Configure(const char *configfn, XrdOucEnv *myEnv)
         m_log.Emsg("Config", "neither xrd.tls cadir nor certfile value specified; is TLS enabled?");
     }
 
+    // The handler opens local files directly, thus it checks their paths
+    // against the exported paths of the xrootd protocol
+    m_exports = static_cast<XrdXrootdXPath*>(myEnv->GetPtr("XrdXrootdXPath*"));
+    if (!m_exports) {
+        m_log.Emsg("Config", "No list of exported paths available to HTTP-TPC subsystem.  Internal error.");
+        return false;
+    }
+
     void *sfs_raw_ptr;
     if ((sfs_raw_ptr = myEnv->GetPtr("XrdSfsFileSystem*"))) {
         m_sfs = static_cast<XrdSfsFileSystem*>(sfs_raw_ptr);

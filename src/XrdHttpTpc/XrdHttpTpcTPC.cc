@@ -10,8 +10,10 @@
 
 #include "XrdXrootd/XrdXrootdRedirHelper.hh"
 #include "XrdXrootd/XrdXrootdTpcMon.hh"
+#include "XrdXrootd/XrdXrootdXPath.hh"
 #include "XrdOuc/XrdOucPrivateUtils.hh"
 #include "XrdOuc/XrdOucTUtils.hh"
+#include "XrdOuc/XrdOucUtils.hh"
 #include "XrdHttpTpc/XrdHttpTpcUtils.hh"
 #include "XrdHttp/XrdHttpUtils.hh"
 
@@ -398,6 +400,16 @@ static bool IsAllowedScheme(const std::string& url)
 int TPCHandler::ProcessReq(XrdHttpExtReq &req) {
     if (req.verb == "OPTIONS") {
         return ProcessOptionsReq(req);
+    }
+    // The handler opens the local file directly, so it applies the path and
+    // export checks of the native protocol first.
+    auto exported = [this](const char *path, int plen) {
+        return m_exports->Validate(path, plen);
+    };
+    if (!XrdOucUtils::CheckExportPath(req.resource, exported)) {
+        const char *msg = "COPY rejected: the local path is outside the exported paths";
+        m_log.Emsg("ProcessReq", msg, req.resource.c_str());
+        return req.SendSimpleResp(403, NULL, NULL, msg, 0);
     }
     auto header = XrdOucTUtils::caseInsensitiveFind(req.headers,"credential");
     if (header != req.headers.end()) {

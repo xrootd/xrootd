@@ -21,6 +21,7 @@ class XrdOucStream;
 class XrdSfsFile;
 class XrdSfsFileSystem;
 class XrdXrootdTpcMon;
+class XrdXrootdXPath;
 typedef void CURL;
 
 namespace TPC {
@@ -199,6 +200,7 @@ private:
     static uint64_t m_monid;
     XrdSysError m_log;
     XrdSfsFileSystem *m_sfs;
+    XrdXrootdXPath *m_exports{nullptr}; // The exported paths of the xrootd protocol
     std::shared_ptr<XrdTlsTempCA> m_ca_file;
 
     // 16 buffers of a block (16 MB) for each stream. Each stream transfers one

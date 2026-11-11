@@ -36,6 +36,7 @@
 #include <unordered_set>
 #include <vector>
 #include <cstdint>
+#include <functional>
 
 class XrdSysError;
 class XrdOucString;
@@ -152,6 +153,27 @@ static int getModificationTime(const char * path, time_t & modificationTime);
 static std::string JoinUrl(const std::string &base, const std::string &path);
 
 static std::string NormalizePath(const std::string &path);
+
+// Split a path at its first '?', in place: a '\0' replaces the '?', and
+// opaque points to the text after it, or is null when there is no text.
+// Return true when the path is absolute and has a ".." component. This is the
+// check of the path of a native request.
+static bool rpCheck(char *path, char **opaque);
+
+// Remove the duplicate slashes and the "." components of an absolute path, in
+// place. A path that is not absolute does not change. Return the length of
+// the path after the change.
+static size_t Squash(char *path);
+
+// Apply the checks of a native request to the path of another front end, for
+// example the HTTP third-party-copy handler, which opens files directly.
+// Remove the opaque part, the duplicate slashes and the "." components of the
+// path, in place, then give the result and its length to validate, which
+// checks it against the exported paths. Return the result of validate, or 0
+// for a path that is not absolute or that has a ".." component. The path
+// changes also when the check fails.
+static int CheckExportPath(std::string &path,
+                           const std::function<int(const char *, int)> &validate);
 
 static void trim(std::string & str);
 
