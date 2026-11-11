@@ -46,8 +46,6 @@ const char *json_fmt = "{\"TPC\":\"%s\",\"Client\":\"%s\","
         "\"IPv\":%c},"
 "\"Src\":\"%s\",\"Dst\":\"%s\",\"Size\":%zu}";
 
-const char *hostport = "";
-
 XrdSysError eDest(0, "Ouc");
 }
 
@@ -58,7 +56,8 @@ XrdSysError eDest(0, "Ouc");
 XrdXrootdTpcMon::XrdXrootdTpcMon(const char       *proto,
                                  XrdSysLogger     *logP,
                                  XrdXrootdGStream &gStrm)
-                                : protocol(proto), gStream(gStrm)
+                                : protocol(proto), hostport(""),
+                                  gStream(gStrm)
 {
    const char *colon = ":";
    char buff[512];
@@ -67,7 +66,9 @@ XrdXrootdTpcMon::XrdXrootdTpcMon(const char       *proto,
 //
    eDest.logger(logP);
 
-// Get our host:port
+// Get our host:port. XRDPORT is the port of the protocol that is being loaded
+// now, so each object has its own: the server makes one object for xroot and
+// one for http, which can be on another port.
 //
    const char *host = getenv("XRDHOST"); if (!host) host = "localhost";
    const char *port = getenv("XRDPORT"); if (!port) {colon = ""; port = "";}

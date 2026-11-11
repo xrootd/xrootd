@@ -101,6 +101,7 @@ const char *getURL(const char *spec, const char *prot, char *buff, int bsz);
 const char* getUTC(struct timeval& tod, char* utcBuff, int utcBLen);
 
 const char*       protocol;
+const char*       hostport; // <host>:<port> of this protocol, for getURL()
 XrdXrootdGStream& gStream;
 };
 #endif
