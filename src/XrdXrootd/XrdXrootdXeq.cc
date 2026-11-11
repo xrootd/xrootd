@@ -500,6 +500,18 @@ int XrdXrootdProtocol::do_CKsum(int canit)
    if (!JobCKS)
       return Response.Send(kXR_ServerError, "Logic error computing checksum.");
 
+// The local query above authorizes the request. An external program has no
+// local query, so do a stat of the file in the file system, which authorizes
+// the request. A token module also sets the mapped name of the request in
+// this step. A manager redirects the client to a server which has the file.
+//
+   if (!JobLCL)
+      {XrdOucErrInfo myError(Link->ID, Monitor.Did, clientPV);
+       struct stat buf;
+       if ((rc = osFS->stat(argp->buff, &buf, myError, CRED, opaque)))
+          return fsError(rc, 0, myError, argp->buff, opaque);
+      }
+
 // Check if multiple checksums are supported and construct right argument list
 // We make a concession to a wrongly placed setfsuid/gid plugin. Fortunately,
 // it only needs to know user's name but that can come from another plugin.
