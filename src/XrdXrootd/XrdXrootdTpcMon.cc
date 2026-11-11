@@ -111,7 +111,10 @@ const char *XrdXrootdTpcMon::getUTC(struct timeval& tod,
 //
    size_t n = strftime(utcBuff, utcBLen, "%FT%T", &utcDT);
    bP = utcBuff + n; utcBLen -= n;
-   snprintf(bP, utcBLen, ".%03uZ", static_cast<unsigned int>(tod.tv_usec));
+// The fraction is in microseconds, so it has 6 digits with leading zeros.
+// Without them, 96952 microseconds would read as .96952 seconds.
+//
+   snprintf(bP, utcBLen, ".%06uZ", static_cast<unsigned int>(tod.tv_usec));
 
 // Return result
 //
