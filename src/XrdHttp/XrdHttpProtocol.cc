@@ -33,6 +33,7 @@
 #include "XrdSys/XrdSysE2T.hh"
 #include "XrdSys/XrdSysTimer.hh"
 #include "XrdOuc/XrdOucPinLoader.hh"
+#include "XrdSec/XrdSecEntityXtra.hh"
 #include "XrdHttpMon.hh"
 #include "XrdHttpTrace.hh"
 #include "XrdHttpProtocol.hh"
@@ -636,6 +637,7 @@ int XrdHttpProtocol::ProcessRequest(XrdLink *lp)
           ssl = 0;
           return -1;
       }
+      XrdSecEntityXtra::SaveLoginIdentity(SecEntity);
 
       ssldone = true;
       if (TRACING(TRACE_AUTH)) {
@@ -763,6 +765,11 @@ int XrdHttpProtocol::ProcessRequest(XrdLink *lp)
       if (CurrentReq.request == CurrentReq.rtUnset) {
         TRACE(DEBUG, " Parsing first line: " << traceLine.c_str());
         emptyLines = 0;
+
+        // A new request starts. The identity that a token mapped for an
+        // earlier request on the connection is not for this one.
+        XrdSecEntityXtra::ResetRequestIdentity(SecEntity);
+
         int result = CurrentReq.parseFirstLine((char *)tmpline.c_str(), tmpline.length());
         if (result < 0) {
           TRACE(DEBUG, " Parsing of first line failed with " << result);

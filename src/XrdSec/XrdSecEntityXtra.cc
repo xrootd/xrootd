@@ -28,6 +28,7 @@
 /******************************************************************************/
 
 #include "XrdSec/XrdSecAttr.hh"
+#include "XrdSec/XrdSecEntity.hh"
 #include "XrdSec/XrdSecEntityXtra.hh"
 
 /******************************************************************************/
@@ -41,6 +42,8 @@ void XrdSecEntityXtra::Reset()
 // Cleanup the key-value map
 //
    attrMap.clear();
+   loginMap.clear();
+   loginSet = false;
 
 // Run through attribute objects, deleting each one
 //
@@ -51,4 +54,65 @@ void XrdSecEntityXtra::Reset()
 // Now clear the whole vector
 //
    attrVec.clear();
+}
+
+/******************************************************************************/
+/*                     R e q u e s t   I d e n t i t y                        */
+/******************************************************************************/
+
+namespace
+{
+// The attributes of the identity that a token module maps for one request
+//
+const char *const requestKeys[] = {"request.name", "token.subject"};
+}
+
+void XrdSecEntityXtra::SaveLogin()
+{
+   loginMap.clear();
+   for (const char *key : requestKeys)
+       {auto it = attrMap.find(key);
+        if (it != attrMap.end()) loginMap[key] = it->second;
+       }
+   loginSet = true;
+}
+
+/******************************************************************************/
+/*                     S a v e L o g i n I d e n t i t y                      */
+/******************************************************************************/
+
+void XrdSecEntityXtra::SaveLoginIdentity(const XrdSecEntity &entity)
+{
+// The attribute store of an entity is always an XrdSecEntityXtra
+//
+   auto *xtra = static_cast<XrdSecEntityXtra *>(entity.eaAPI);
+   if (!xtra) return;
+
+   XrdSysMutexHelper mHelp(xtra->xMutex);
+   xtra->SaveLogin();
+}
+
+/******************************************************************************/
+/*                  R e s e t R e q u e s t I d e n t i t y                   */
+/******************************************************************************/
+
+void XrdSecEntityXtra::ResetRequestIdentity(const XrdSecEntity &entity)
+{
+// The attribute store of an entity is always an XrdSecEntityXtra
+//
+   auto *xtra = static_cast<XrdSecEntityXtra *>(entity.eaAPI);
+   if (!xtra) return;
+
+// Without a saved login identity, the attributes now are the login values.
+// This is correct only before the first authorization, as at the start of
+// the first request.
+//
+   XrdSysMutexHelper mHelp(xtra->xMutex);
+   if (!xtra->loginSet) {xtra->SaveLogin(); return;}
+
+   for (const char *key : requestKeys)
+       {auto it = xtra->loginMap.find(key);
+        if (it != xtra->loginMap.end()) xtra->attrMap[key] = it->second;
+           else xtra->attrMap.erase(key);
+       }
 }

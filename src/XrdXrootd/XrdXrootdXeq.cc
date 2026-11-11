@@ -51,6 +51,7 @@
 #include "XrdOuc/XrdOucTokenizer.hh"
 #include "XrdOuc/XrdOucUtils.hh"
 #include "XrdSec/XrdSecEntityAttr.hh"
+#include "XrdSec/XrdSecEntityXtra.hh"
 #include "XrdSec/XrdSecInterface.hh"
 #include "XrdSec/XrdSecProtector.hh"
 #include "XrdSys/XrdSysE2T.hh"
@@ -249,6 +250,7 @@ int XrdXrootdProtocol::do_Auth()
       {rc = Response.Send(); Status &= ~XRD_NEED_AUTH; SI->Bump(SI->LoginAU);
        AuthProt->Entity.ueid = mySID;
        Client = &AuthProt->Entity; numReads = 0; strcpy(Entity.prot, "host");
+       XrdSecEntityXtra::SaveLoginIdentity(*Client);
        if (TRACING(TRACE_AUTH)) Client->Display(eDest);
        if (DHS) Protect = DHS->New4Server(*AuthProt,clientPV&XrdOucEI::uVMask);
        if (Monitor.Logins() && Monitor.Auths()) MonAuth();
@@ -1208,6 +1210,7 @@ int XrdXrootdProtocol::do_Login()
    Entity.tident = Entity.pident = Link->ID;
    Entity.addrInfo = Link->AddrInfo();
    Client = &Entity;
+   XrdSecEntityXtra::SaveLoginIdentity(*Client);
 
 // Format the numeric client address for monitoring (no DNS lookup)
 //
@@ -3232,7 +3235,10 @@ int XrdXrootdProtocol::do_Statx()
 // Cycle through all of the paths in the list
 //
    while((path = pathlist.GetLine()))
-        {if (rpCheck(path, &opaque)) return rpEmsg("Stating", path);
+        {// Each path has its own opaque, thus its own token. A path must not
+         // get the identity that a token mapped for an earlier path.
+         XrdSecEntityXtra::ResetRequestIdentity(*Client);
+         if (rpCheck(path, &opaque)) return rpEmsg("Stating", path);
          if (!Squash(path))          return vpEmsg("Stating", path);
          rc = osFS->stat(path, mode, myError, CRED, opaque);
          TRACEP(FS, "rc=" <<rc <<" stat " <<path);

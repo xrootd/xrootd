@@ -41,6 +41,7 @@
 #include "XrdOuc/XrdOucStream.hh"
 #include "XrdOuc/XrdOucString.hh"
 #include "XrdOuc/XrdOucUtils.hh"
+#include "XrdSec/XrdSecEntityXtra.hh"
 #include "XrdSec/XrdSecProtect.hh"
 #include "XrdSfs/XrdSfsFlags.hh"
 #include "XrdSfs/XrdSfsInterface.hh"
@@ -382,9 +383,23 @@ int XrdXrootdProtocol::Process(XrdLink *lp) // We ignore the argument here
 //
    if ((rc=getData("request",(char *)&Request,sizeof(Request))) != 0) return rc;
 
+   reqID = ntohs(Request.header.requestid);
+
+// A new request starts. The identity that a token mapped for an earlier
+// request is not for this one. The reads and the writes of an open file do
+// not authorize, thus they skip the reset, which takes a lock. The bridge
+// does not come here, because the protocol that uses the bridge starts its
+// own requests.
+//
+   if (Client && !(Status & XRD_BOUNDPATH))
+      switch(reqID)
+            {case kXR_read:   case kXR_readv:  case kXR_write:
+             case kXR_writev: case kXR_pgread: case kXR_pgwrite: break;
+             default: XrdSecEntityXtra::ResetRequestIdentity(*Client);
+            }
+
 // Check if we need to copy the request prior to unmarshalling it
 //
-   reqID = ntohs(Request.header.requestid);
    if (reqID != kXR_sigver && NEED2SECURE(Protect)(Request))
       {memcpy(&sigReq2Ver, &Request, sizeof(ClientRequest));
        sigNeed = true;

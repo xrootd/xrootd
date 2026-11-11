@@ -36,6 +36,8 @@
 #include "XrdSec/XrdSecEntityAttr.hh"
 #include "XrdSys/XrdSysPthread.hh"
 
+class XrdSecEntity;
+
 class XrdSecEntityXtra : public XrdSecEntityAttr
 {
 public:
@@ -46,9 +48,37 @@ std::vector<XrdSecAttr *>          attrVec;
 
 std::map<std::string, std::string> attrMap;
 
+// The request identity attributes at login
+//
+std::map<std::string, std::string> loginMap;
+bool                               loginSet = false;
+
 void     Reset();
+
+//------------------------------------------------------------------------------
+//! Record the attributes "request.name" and "token.subject" as the values of
+//! the login. A security protocol can set them, for example sss for a
+//! forwarded identity. The protocol calls this when the login is complete.
+//------------------------------------------------------------------------------
+
+static void SaveLoginIdentity(const XrdSecEntity &entity);
+
+//------------------------------------------------------------------------------
+//! Set the attributes "request.name" and "token.subject" back to their login
+//! values. A token module sets them for one request, thus the protocol calls
+//! this at the start of each request. If no login values were saved, the
+//! first call records the values that the entity has at that time.
+//------------------------------------------------------------------------------
+
+static void ResetRequestIdentity(const XrdSecEntity &entity);
 
          XrdSecEntityXtra() : XrdSecEntityAttr(this) {}
         ~XrdSecEntityXtra() {Reset();}
+
+private:
+
+// Record the login values; the caller holds xMutex
+//
+void     SaveLogin();
 };
 #endif

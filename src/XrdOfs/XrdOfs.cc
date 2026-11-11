@@ -88,6 +88,7 @@
 #include "XrdOuc/XrdOucTPC.hh"
 #include "XrdSec/XrdSecEntity.hh"
 #include "XrdSec/XrdSecEntityAttr.hh"
+#include "XrdSec/XrdSecEntityXtra.hh"
 #include "XrdSfs/XrdSfsAio.hh"
 #include "XrdSfs/XrdSfsFlags.hh"
 #include "XrdSfs/XrdSfsInterface.hh"
@@ -2408,13 +2409,12 @@ int XrdOfs::rename(const char             *old_name,  // In
 //
    AUTHORIZE(client, &old_Env, AOP_Rename, "renaming", old_name, einfo);
 
-// The above authorization may mutate the XrdSecEntity by putting a mapped name
-// into the extended attributes.  This mapped name will affect the subsequent
-// authorization check below, giving the client access that may not be permitted.
-// Hence, we delete this attribute to reset the object back to "pristine" state.
-// If there was a way to make a copy of the XrdSecEntity, we could avoid this
-// hack-y reach inside the extended attributes.
-   if (client) client->eaAPI->Add("request.name", "", true);
+// The new name has its own opaque, thus its own token. A token module maps a
+// token to a name only for the paths which the token covers, and puts that
+// name on the entity. Set the identity back to the login values, so that the
+// authorization of the new name does not use the name of the old one.
+//
+   if (client) XrdSecEntityXtra::ResetRequestIdentity(*client);
 
 // If we do not have full-blown insert authorization, we'll need to test for
 // destination existence
