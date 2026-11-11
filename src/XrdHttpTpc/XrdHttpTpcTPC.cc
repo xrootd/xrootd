@@ -839,6 +839,8 @@ int TPCHandler::RunCurlWithUpdates(CURL *curl, XrdHttpExtReq &req, State &state,
     time_t last_advance_time = time(NULL);
     time_t transfer_start = last_advance_time;
     bool marker_failed = false;
+    bool stalled = false;
+    std::string stall_message;
     CURLcode res = static_cast<CURLcode>(-1);
 
     while (!request.WaitFor(std::chrono::seconds(m_marker_period))) {
@@ -847,6 +849,18 @@ int TPCHandler::RunCurlWithUpdates(CURL *curl, XrdHttpExtReq &req, State &state,
         if (bytes_xfer > last_advance_bytes) {
             last_advance_bytes = bytes_xfer;
             last_advance_time = now;
+        } else if (!request.HasStarted()) {
+            // Still queued.  Do not count wait time as a transfer stall.
+            last_advance_time = now;
+            transfer_start = now;
+        } else if (transfer_start == last_advance_time) {
+            // No bytes yet.  The last queued tick can be up to one marker
+            // period before the worker took the request.
+            time_t started = request.StartedAt();
+            if (started > 0) {
+                last_advance_time = started;
+                transfer_start = started;
+            }
         }
         state.SetConnectionDescription(request.GetRemoteConnDesc());
         if (SendPerfMarker(req, rec, state)) {
@@ -855,16 +869,16 @@ int TPCHandler::RunCurlWithUpdates(CURL *curl, XrdHttpExtReq &req, State &state,
             logTransferEvent(LogMask::Error, rec, "PERFMARKER_FAIL", "Failed to send a perf marker to the TPC client");
         }
         int timeout = (transfer_start == last_advance_time) ? m_first_timeout : m_timeout;
-        if (now > last_advance_time + timeout) {
+        if (request.HasStarted() && now > last_advance_time + timeout) {
             const char *log_prefix = rec.log_prefix.c_str();
             bool tpc_pull = strncmp("Pull", log_prefix, 4) == 0;
             request.Cancel();
-            state.SetErrorCode(State::errTimeout);
             std::stringstream ss;
             ss << "Transfer failed because no bytes have been "
                << (tpc_pull ? "received from the source (pull mode) in " : "transmitted to the destination (push mode) in ") << timeout
                << " seconds.";
-            state.SetErrorMessage(ss.str());
+            stalled = true;
+            stall_message = ss.str();
         }
     }
     if (marker_failed) {
@@ -876,9 +890,15 @@ int TPCHandler::RunCurlWithUpdates(CURL *curl, XrdHttpExtReq &req, State &state,
 
     // The transfer is over at this point: any error recorded so far - a failed
     // write to the local filesystem or the stall detector having fired - is the
-    // reason why the transfer failed.  Flushing and closing the destination file
-    // below may fail as well but, as such a failure is usually a consequence of
-    // the transfer failure, it must not be reported instead of it.
+    // reason why the transfer failed.  The stall text is applied only after the
+    // worker has finished, and only when the worker did not already record an
+    // error.  Flushing and closing the destination file below may fail as well
+    // but, as such a failure is usually a consequence of the transfer failure,
+    // it must not be reported instead of it.
+    if (stalled && !state.GetErrorCode()) {
+        state.SetErrorCode(State::errTimeout);
+        state.SetErrorMessage(stall_message);
+    }
     const int transferErrorCode = state.GetErrorCode();
     std::string transferErrorMsg = state.GetErrorMessage();
 

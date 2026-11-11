@@ -4,6 +4,7 @@
 #include <curl/curl.h>
 
 #include <atomic>
+#include <ctime>
 #include <condition_variable>
 #include <deque>
 #include <memory>
@@ -46,9 +47,19 @@ class TPCRequestManager final {
         void Cancel();
         bool IsCancelled() const;
         void UpdateRemoteConnDesc();
+        // Publish the take time before m_started so a marker that has observed
+        // HasStarted() also observes StartedAt().
+        void MarkStarted() {
+            m_started_at.store(time(nullptr), std::memory_order_relaxed);
+            m_started.store(true, std::memory_order_release);
+        }
+        bool HasStarted() const { return m_started.load(std::memory_order_acquire); }
+        time_t StartedAt() const { return m_started_at.load(std::memory_order_relaxed); }
 
        private:
         std::atomic<bool> m_cancelled{false};
+        std::atomic<bool> m_started{false};
+        std::atomic<time_t> m_started_at{0};
         bool m_finished{false};
         int m_curl_result{-1};
         std::string m_conn_list;
