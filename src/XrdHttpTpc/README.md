@@ -43,8 +43,11 @@ told the previous transfer finished, so the `GET` can reuse the `HEAD`
 connection when it is given that worker and the connection is still usable.
 Another transfer on the same queue can take the worker first.
 
-A transfer that fails, is cancelled, is redirected, or ends with an HTTP
-error drops that worker's connection cache before the next request starts.
+A redirect response closes its own connection while it is handled, so a
+pull through a redirector does not keep that socket open for the rest of
+the transfer.  A transfer that fails, is cancelled, is redirected, or ends
+with an HTTP error also drops that worker's connection cache before the
+next request starts.
 Per-transfer options (headers, ranges, timeouts, `Expect`) live on the easy
 handle, which is not reused; the `HEAD` probe clears the options it set
 before the transfer runs.
