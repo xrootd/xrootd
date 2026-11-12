@@ -14,27 +14,40 @@ http.exthandler xrdtpc libXrdHttpTPC.so
 Single-stream transfers do not run on the thread that received the `COPY`.
 They are handed to a pool of worker threads.  The thread that received the
 `COPY` stays with the client: it sends the performance markers and the final
-status.
+status.  The queue lock is not held while libcurl runs.
 
-All transfers share one queue, served first come, first served.
+### Which transfers share a queue
+
+A queue is one remote endpoint plus the identity of the client that asked for
+the copy:
+
+- scheme, host, and port (the path is not part of the key)
+- SciTag, when the client sent one (`0` is a real tag and is not the same as
+  an absent tag)
+- virtual organization
+- local address bound with `tpc.fixed_route`, when it could be determined
+- a hash of the outgoing credential: `TransferHeader*` and `Copy-Header`
+  values, URL userinfo, the X.509 name, and the raw credential bytes
+
+The hash is what is logged.  The token or certificate is not.  Two transfers
+share a worker only when every one of those matches, so a cached connection
+is never handed to a different host, token, certificate, SciTag, or source
+address.
 
 ### Connection reuse
 
-Each worker keeps the connections it opened after its transfer completes, and
-a new transfer is given to the most recently idle worker.  A transfer to the
-same endpoint as the previous one therefore reuses its TLS connection without
-a new TCP or TLS handshake, whichever client connection issued the `COPY`.
-This helps most with small files.  When transfers to many endpoints are
-interleaved, a worker may not hold a connection to the endpoint it is given,
-and opens one.
+Each worker keeps the connection it opened after a transfer that finished
+cleanly, and the next transfer on that queue is given to the worker that
+became idle most recently.  The worker is marked idle before the client is
+told the previous transfer finished, so the `GET` can reuse the `HEAD`
+connection when it is given that worker and the connection is still usable.
+Another transfer on the same queue can take the worker first.
 
-Before a pull transfer, the `HEAD` request that fetches the source size and
-checksum runs on an idle worker when there is one.  The transfer that follows is
-then handed to the same worker and reuses the connection.
-
-Connections carry no client identity.  Credentials such as `Authorization` are
-request headers sent with each transfer, so a connection opened for one client
-can carry another client's transfer.
+A transfer that fails, is cancelled, is redirected, or ends with an HTTP
+error drops that worker's connection cache before the next request starts.
+Per-transfer options (headers, ranges, timeouts, `Expect`) live on the easy
+handle, which is not reused; the `HEAD` probe clears the options it set
+before the transfer runs.
 
 A remote server may close an idle connection before the worker gives it up.
 libcurl then opens a new connection for the next transfer.
@@ -42,20 +55,34 @@ libcurl then opens a new connection for the next transfer.
 Multi-stream transfers (`X-Number-Of-Streams` greater than 1) do not use the
 pool and do not reuse connections.
 
-### Limits
+### Limits and fairness
 
-At most `tpc.max_active_transfers_per_queue` transfers run at once, one worker
-thread each.  Further transfers wait for a worker.  A waiting transfer gets
-performance markers, and the time it spends waiting does not count towards
-`tpc.timeout`.  A transfer cancelled while it waits, for example because the
-client disconnected, is removed from the queue.
+Each queue runs at most `tpc.max_active_transfers_per_queue` workers.  Further
+transfers for that same link wait on that queue.  A slow transfer therefore
+does not occupy a worker that belongs to a different endpoint, and transfers
+to distinct endpoints are not limited by this number.
 
-When `tpc.max_waiting_transfers_per_queue` transfers are already waiting, new
-ones are rejected with `429 Too Many Requests`.
+The whole pool runs at most `tpc.max_active_transfers` workers.  Past that, a
+transfer still waits on its own queue; it is not rejected and it is not lined
+up behind some other link's transfers.  A link that has work and no worker is
+given the next free slot.  An idle worker is closed to free a slot, and a
+worker that finishes while some other link is waiting exits when this link
+still has another worker or has nothing left queued.  A link that has only
+one worker keeps it, so a busy link is not frozen to feed a new one.
+
+A waiting transfer gets performance markers, and the time it spends waiting
+does not count towards `tpc.timeout`.  A transfer cancelled while it waits,
+for example because the client disconnected, is removed from the queue.  A
+running transfer is cancelled by waking its worker, so it does not sit until
+the next one-second curl wait.
+
+When `tpc.max_waiting_transfers_per_queue` transfers for one link are already
+waiting, further ones for that link are rejected with `429 Too Many Requests`.
 
 ### Configuration
 
 ```
+tpc.max_active_transfers <n>
 tpc.max_active_transfers_per_queue <n>
 tpc.max_waiting_transfers_per_queue <n>
 tpc.worker_idle_timeout <time>
@@ -63,15 +90,21 @@ tpc.worker_idle_timeout <time>
 
 | Directive | Default | Meaning |
 |---|---|---|
-| `tpc.max_active_transfers_per_queue` | 20 | Transfers running at once. |
-| `tpc.max_waiting_transfers_per_queue` | 20 | Transfers waiting for a worker. |
-| `tpc.worker_idle_timeout` | 60s | How long an idle worker, and the connections it holds, are kept. |
+| `tpc.max_active_transfers` | 4096 | Workers in the whole pool.  Above this, transfers wait on their own queue. |
+| `tpc.max_active_transfers_per_queue` | 20 | Workers for one link.  Distinct links each get this many. |
+| `tpc.max_waiting_transfers_per_queue` | 20 | Transfers waiting on one link before new ones are rejected. |
+| `tpc.worker_idle_timeout` | 60s | How long an idle worker, and the connection it holds, are kept when no other link is waiting for a slot. |
 
+`tpc.max_active_transfers` is a backstop against one thread per remote host,
+not a throttle for ordinary load: the thread that accepted the `COPY` is
+still occupied for the whole transfer.  Raise it only if a host really runs
+more concurrent single-stream copies than the default.
 `tpc.worker_idle_timeout` takes a time such as `90`, `90s` or `5m`, from 1
 second to 1 hour.  A longer timeout keeps connections for longer between bursts,
 at the cost of idle threads and sockets.
 
-With `tpc.trace info` the server logs when each worker starts and exits.
+With `tpc.trace info` the server logs when each worker starts and exits, and
+the queue name of each new link.
 
 
 ## HTTPS TPC technical details.
