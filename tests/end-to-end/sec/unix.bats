@@ -30,3 +30,55 @@ teardown() {
     python3 "$SETUP_DIR/raw-client.py" localhost "$SERVER_PORT" auth-empty unix
     run -0 xrdfs "$SERVER_URL" query config version
 }
+
+# The server checked the authentication only after the requests with a file
+# handle. A checkpoint request without data then read the request that it
+# carries through a null pointer.
+@test "a checkpoint request before authentication gets kXR_InvalidRequest" {
+    run -0 python3 "$SETUP_DIR/raw-client.py" localhost "$SERVER_PORT" chkpoint-xeq
+    assert_output --partial 'error 3006'
+}
+
+@test "the server stays up after a checkpoint request before authentication" {
+    python3 "$SETUP_DIR/raw-client.py" localhost "$SERVER_PORT" chkpoint-xeq
+    run -0 xrdfs "$SERVER_URL" query config version
+}
+
+# The other requests with a file handle, except the reads and the writes, also
+# come after the check of the authentication
+@test "a clone request before authentication gets kXR_InvalidRequest" {
+    run -0 python3 "$SETUP_DIR/raw-client.py" localhost "$SERVER_PORT" before-auth clone
+    assert_output --partial 'error 3006'
+}
+
+@test "a close request before authentication gets kXR_InvalidRequest" {
+    run -0 python3 "$SETUP_DIR/raw-client.py" localhost "$SERVER_PORT" before-auth close
+    assert_output --partial 'error 3006'
+}
+
+@test "a query of a file handle before authentication gets kXR_InvalidRequest" {
+    run -0 python3 "$SETUP_DIR/raw-client.py" localhost "$SERVER_PORT" before-auth query
+    assert_output --partial 'error 3006'
+}
+
+@test "a stat of a file handle before authentication gets kXR_InvalidRequest" {
+    run -0 python3 "$SETUP_DIR/raw-client.py" localhost "$SERVER_PORT" before-auth stat
+    assert_output --partial 'error 3006'
+}
+
+@test "a sync request before authentication gets kXR_InvalidRequest" {
+    run -0 python3 "$SETUP_DIR/raw-client.py" localhost "$SERVER_PORT" before-auth sync
+    assert_output --partial 'error 3006'
+}
+
+@test "a truncate of a file handle before authentication gets kXR_InvalidRequest" {
+    run -0 python3 "$SETUP_DIR/raw-client.py" localhost "$SERVER_PORT" before-auth truncate
+    assert_output --partial 'error 3006'
+}
+
+# The reads and the writes come before the check of the authentication, for
+# speed. A client which did not authenticate has no open file.
+@test "a read before authentication gets kXR_FileNotOpen" {
+    run -0 python3 "$SETUP_DIR/raw-client.py" localhost "$SERVER_PORT" before-auth read
+    assert_output --partial 'error 3004'
+}

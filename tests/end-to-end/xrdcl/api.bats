@@ -83,6 +83,13 @@ skip_unsupported() {
     assert_output '20'
 }
 
+# The file system of the server does not support the query. Its error shows
+# that the server sent the query of the open file to the file system.
+@test "File::Visa of an open file gets the answer of the file system" {
+    run -3 xrdcl-api visa "$SERVER_URL/$FILE"
+    assert_output --partial 'fctl operation not supported'
+}
+
 @test "File::Write replaces the data at an offset" {
     printf 'XY' | xrdcl-api write "$SERVER_URL/$FILE" 3
     assert_equal "$(<"$SERVER_DATA$FILE")" '012XY56789abcdefghij'

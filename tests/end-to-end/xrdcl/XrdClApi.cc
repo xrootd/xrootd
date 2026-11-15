@@ -278,6 +278,21 @@ int Stat( const std::vector<std::string> &args )
   return 0;
 }
 
+// visa <url>: File::Visa, a query of the open file, prints the response
+int Visa( const std::vector<std::string> &args )
+{
+  if( args.size() != 1 ) Usage( "visa <url>" );
+
+  OpenFile f( args[0], OpenFlags::Read );
+  Buffer *visa = nullptr;
+
+  Check( f.file.Visa( visa ), "visa" );
+  std::unique_ptr<Buffer> owner( visa );
+  Print( visa->GetBuffer(), visa->GetSize() );
+  f.Close();
+  return 0;
+}
+
 //------------------------------------------------------------------------------
 // Writes, on files which exist
 //------------------------------------------------------------------------------
@@ -1357,6 +1372,7 @@ const std::map<std::string, std::function<int( const std::vector<std::string>& )
   { "readv",      ReadV           },
   { "open",       Open            },
   { "stat",       Stat            },
+  { "visa",       Visa            },
   { "write",      Write           },
   { "pgwrite",    PgWrite         },
   { "writev",     WriteV          },
