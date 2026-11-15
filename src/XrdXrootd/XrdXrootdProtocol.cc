@@ -477,35 +477,18 @@ int XrdXrootdProtocol::Process2()
                                 return Link->setEtext("request without login");
             }
 
-// Help the compiler, select the the high activity requests (the ones with
-// file handles) in a separate switch statement. A special case exists for
-// sync() which return with a callback, so handle it here. Note that stat(fh)
-// normally never does a callback but historically we allowed it to do so.
-// We maintain that capability even when it's likely never used.
+// Help the compiler, select the the high activity requests (reads and writes
+// of open files) in a separate switch statement. They come before the check
+// of the authentication, as they check the file handle first, and a client
+// which did not authenticate has no open file.
 //
-   switch(Request.header.requestid)   // First, the ones with file handles
+   switch(Request.header.requestid)   // First, the reads and the writes
          {case kXR_read:     return do_Read();
           case kXR_readv:    return do_ReadV();
           case kXR_write:    return do_Write();
           case kXR_writev:   return do_WriteV();
           case kXR_pgread:   return do_PgRead();
           case kXR_pgwrite:  return do_PgWrite();
-          case kXR_sync:     ReqID.setID(Request.header.streamid);
-                             return do_Sync();
-          case kXR_close:    ReqID.setID(Request.header.streamid);
-                             return do_Close();
-          case kXR_stat:     if (!Request.header.dlen)
-                                {ReqID.setID(Request.header.streamid);
-                                 return do_Stat();
-                                }
-                             break;
-          case kXR_truncate: ReqID.setID(Request.header.streamid);
-                             if (!Request.header.dlen) return do_Truncate();
-                             break;
-          case kXR_query:    if (!Request.header.dlen) return do_Qfh();
-                             break;
-          case kXR_chkpoint: return do_ChkPnt();
-          case kXR_clone:    return do_Clone();
           default:           break;
          }
 
@@ -534,10 +517,25 @@ int XrdXrootdProtocol::Process2()
 //
    ReqID.setID(Request.header.streamid);
 
-// Process items that don't need arguments but may have them
+// Process the other requests with file handles, and the items that don't
+// need arguments but may have them. They come before the redirection below,
+// which must not apply to an open file. The requests which may return with a
+// callback need the request ID above. Note that stat(fh) normally never does
+// a callback but historically we allowed it to do so. We maintain that
+// capability even when it's likely never used.
 //
    switch(Request.header.requestid)
-         {case kXR_endsess:   return do_Endsess();
+         {case kXR_chkpoint:  return do_ChkPnt();
+          case kXR_clone:     return do_Clone();
+          case kXR_close:     return do_Close();
+          case kXR_endsess:   return do_Endsess();
+          case kXR_query:     if (!Request.header.dlen) return do_Qfh();
+                              break;
+          case kXR_stat:      if (!Request.header.dlen) return do_Stat();
+                              break;
+          case kXR_sync:      return do_Sync();
+          case kXR_truncate:  if (!Request.header.dlen) return do_Truncate();
+                              break;
           default:            break;
          }
 
