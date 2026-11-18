@@ -49,6 +49,7 @@ jobs:
           g++ \
           gdb \
           git \
+          jq \
           json-c-dev \
           krb5 \
           krb5-dev \
