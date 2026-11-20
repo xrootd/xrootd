@@ -288,7 +288,11 @@ bats-assert without a `load` of their own.
   `cache/` or `monitoring/`. Put the tests of the command-line tools in
   `xrdcp/` or `xrdfs/`. Put only the tests of API programs in `xrdcl/`.
 - **Registration in CMake:** register the file with `add_bats_tests(<name>)`
-  in the `CMakeLists.txt` of its directory.
+  in the `CMakeLists.txt` of its directory. Give the properties of the test
+  in the same call, for example
+  `add_bats_tests(<name> PROPERTIES TIMEOUT 600 LABELS slow)`, not with
+  `set_tests_properties()` and the name of the test. A value of
+  `ENVIRONMENT` adds to the environment which all tests get.
 - **Names in CTest:** the name of the test is
   `end-to-end.<functionality>.<name>`, with `.` for each `/` in
   `<functionality>`.
