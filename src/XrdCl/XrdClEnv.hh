@@ -226,7 +226,8 @@ namespace XrdCl
       //!   1. the shell variable @a shellKey,
       //!   2. the plug-in files,
       //!   3. an entry already stored under @a key, also zero, for
-      //!      example by PutInt,
+      //!      example by PutInt, or a string entry with an integer, for
+      //!      example of client.conf,
       //!   4. @a defaultValue.
       //! As for the other settings of XrdCl, the shell and the files
       //! supersede a value set in the code. A shell, plug-in, or default

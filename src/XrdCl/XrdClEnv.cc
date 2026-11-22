@@ -210,6 +210,26 @@ namespace XrdCl
     if( GetInt( key, value ) )
       return true;
 
+    // Or a string, as DefaultEnv stores the settings of the plug-ins in
+    // client.conf
+    std::string storedValue;
+    if( GetString( key, storedValue ) && !storedValue.empty() )
+    {
+      int intValue = 0;
+      if( Utils::ToInt( storedValue, intValue ) )
+      {
+        PutInt( key, intValue );
+        value = intValue;
+        return true;
+      }
+
+      Log *log = DefaultEnv::GetLog();
+      log->Error( UtilityMsg,
+                  "Env: Unable to set %s from the configuration: %s is not "
+                  "an integer in the range of int", key.c_str(),
+                  storedValue.c_str() );
+    }
+
     value = defaultValue;
     PutInt( key, defaultValue );
     return false;
