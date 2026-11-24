@@ -1,6 +1,7 @@
 
 #include "XrdAcc/XrdAccAuthorize.hh"
 #include "XrdOuc/XrdOucEnv.hh"
+#include "XrdOuc/XrdOucTPC.hh"
 #include "XrdSfs/XrdSfsAio.hh"
 #include "XrdSec/XrdSecEntity.hh"
 #include "XrdSec/XrdSecEntityAttr.hh"
@@ -29,6 +30,30 @@ if (!ok) { \
    return SFS_ERROR; \
 }
 
+namespace {
+
+// Authorize an open with the operations of XrdOfs::open, in the same order.
+// Another operation can give another result, and a token module sets the
+// user of a token only when it grants the operation.
+void AuthorizeOpen(XrdAccAuthorize &authz, const char *path,
+                   XrdSfsFileOpenMode openMode, const XrdSecEntity *client,
+                   const char *opaque)
+{
+   XrdOucEnv env(opaque, 0, client);
+
+   if (openMode & (SFS_O_CREAT | SFS_O_TRUNC)) {
+       // A token can allow only an exclusive create
+       if (!authz.Access(client, path, AOP_Create, &env))
+           authz.Access(client, path, AOP_Excl_Create, &env);
+   } else if (openMode & (SFS_O_WRONLY | SFS_O_RDWR)) {
+       authz.Access(client, path, AOP_Update, &env);
+   } else if (!env.Get(XrdOucTPC::tpcKey)) {
+       // OFS authorizes the source of a third-party copy by its key
+       authz.Access(client, path, AOP_Read, &env);
+   }
+}
+
+} // namespace
 
 File::File(const char                     *user,
                  unique_sfs_ptr            sfs,
@@ -67,11 +92,8 @@ File::open(const char                *fileName,
    // The limit check must come before the wrapped open, which can create or
    // truncate the file. A token module sets the user of a token only in an
    // authorization, so authorize here first. The result is not used.
-   if (m_authz && client) {
-       XrdOucEnv env(opaque, 0, client);
-       const bool isRW = openMode & (SFS_O_WRONLY | SFS_O_RDWR | SFS_O_CREAT | SFS_O_TRUNC);
-       m_authz->Access(client, fileName, isRW ? AOP_Update : AOP_Read, &env);
-   }
+   if (m_authz && client)
+       AuthorizeOpen(*m_authz, fileName, openMode, client, opaque);
 
    std::tie(m_user, m_uid) = m_throttle.GetUserInfo(client);
    std::string open_error_message;
