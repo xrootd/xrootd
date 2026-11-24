@@ -23,7 +23,8 @@ using namespace XrdThrottle;
  */
 
 static XrdSfsFileSystem *
-LoadFS(const std::string &fslib, XrdSysError &eDest, const std::string &config_file){
+LoadFS(const std::string &fslib, XrdSysError &eDest, const std::string &config_file,
+       XrdOucEnv *envP){
    // Load the library
    XrdSysPlugin ofsLib(&eDest, fslib.c_str(), "fslib", NULL);
    XrdSfsFileSystem *fs;
@@ -34,7 +35,9 @@ LoadFS(const std::string &fslib, XrdSysError &eDest, const std::string &config_f
                                              const char       *configfn,
                                              XrdOucEnv        *EnvInfo);
 
-      if (!(fs = XrdSfsGetDefaultFileSystem(0, eDest.logger(), config_file.c_str(), 0)))
+      // OFS needs the environment of xrootd to start, and it gives its
+      // authorization to the throttle in that environment.
+      if (!(fs = XrdSfsGetDefaultFileSystem(0, eDest.logger(), config_file.c_str(), envP)))
       {
          eDest.Emsg("Config", "Unable to load OFS filesystem.");
       }
@@ -153,7 +156,7 @@ FileSystem::Configure(XrdSysError & log, XrdSfsFileSystem *native_fs, XrdOucEnv 
    m_trace.What = Config.GetTraceLevels();
 
    // Load the filesystem object.
-   m_sfs_ptr = native_fs ? native_fs : LoadFS(Config.GetFileSystemLibrary(), m_eroute, m_config_file);
+   m_sfs_ptr = native_fs ? native_fs : LoadFS(Config.GetFileSystemLibrary(), m_eroute, m_config_file, envP);
    if (!m_sfs_ptr) return 1;
 
    // Overwrite the environment variable saying that throttling is the fslib.
@@ -169,6 +172,8 @@ FileSystem::Configure(XrdSysError & log, XrdSfsFileSystem *native_fs, XrdOucEnv 
        auto xrdEnv = static_cast<XrdOucEnv*>(envP->GetPtr("xrdEnv*"));
        if (xrdEnv) m_authz = static_cast<XrdAccAuthorize*>(xrdEnv->GetPtr("XrdAccAuthorize*"));
    }
+   if (!m_authz)
+       log.Say("Config", "Throttle has no authorization; a token does not select the user of an open");
 
    // The Feature function is not a virtual but implemented by the base class to
    // look at a protected member.  Thus, to forward the call, we need to copy
