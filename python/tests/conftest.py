@@ -34,7 +34,8 @@ CONFIG = Path(__file__).resolve().parent / 'xrootd.cfg'
 # starting one for them.
 
 NEEDS_SERVER = {'test_copy.py', 'test_exit.py', 'test_file.py',
-                'test_filesystem.py', 'test_glob.py', 'test_threads.py'}
+                'test_filesystem.py', 'test_glob.py', 'test_sigint.py',
+                'test_threads.py'}
 
 TIMEOUT = 30
 
