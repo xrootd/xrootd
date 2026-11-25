@@ -35,6 +35,7 @@
 #include "XrdCl/XrdClZipArchive.hh"
 #include "XrdCl/XrdClZipOperations.hh"
 #include "XrdCl/XrdClPostMaster.hh"
+#include "XrdCl/XrdClTaskManager.hh"
 #include "XrdCl/XrdClJobManager.hh"
 #include "XrdCl/XrdClXRootDTransport.hh"
 #include "XrdClXCpCtx.hh"
@@ -47,6 +48,8 @@
 #include <queue>
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
+#include <functional>
 #include <thread>
 #include <vector>
 
@@ -83,6 +86,120 @@ namespace
 
   using timer_sec_t  = mytimer_t<>;
   using timer_nsec_t = mytimer_t<std::nano>;
+
+  //----------------------------------------------------------------------------
+  //! The answer to an open, which the copy job and the handler share
+  //----------------------------------------------------------------------------
+  struct OpenResult
+  {
+    std::mutex               mutex;
+    std::condition_variable  cond;
+    bool                     done = false;
+    XrdCl::XRootDStatus      status;
+    XrdCl::File             *orphan = nullptr; //!< the file after a cancel
+  };
+
+  //----------------------------------------------------------------------------
+  //! Delete a file outside of the callback of its open. The delete closes a
+  //! file which is open.
+  //----------------------------------------------------------------------------
+  class DeleteFileTask: public XrdCl::Task
+  {
+    public:
+      DeleteFileTask( XrdCl::File *file ): pFile( file )
+      {
+        SetName( "DeleteFileTask" );
+      }
+
+      time_t Run( time_t ) override
+      {
+        delete pFile;
+        pFile = nullptr;
+        return 0;
+      }
+
+    private:
+      XrdCl::File *pFile;
+  };
+
+  //----------------------------------------------------------------------------
+  //! The handler of an open, which deletes itself after the answer
+  //----------------------------------------------------------------------------
+  class OpenHandler: public XrdCl::ResponseHandler
+  {
+    public:
+      OpenHandler( std::shared_ptr<OpenResult> result ):
+        pResult( std::move( result ) ) {}
+
+      void HandleResponse( XrdCl::XRootDStatus *status,
+                           XrdCl::AnyObject    *response ) override
+      {
+        XrdCl::File *orphan;
+        {
+          std::lock_guard<std::mutex> lock( pResult->mutex );
+          pResult->status = *status;
+          pResult->done   = true;
+          orphan          = pResult->orphan;
+        }
+        pResult->cond.notify_all();
+
+        if( orphan )
+          XrdCl::DefaultEnv::GetPostMaster()->GetTaskManager()->RegisterTask(
+            new DeleteFileTask( orphan ), ::time( nullptr ) );
+
+        delete status;
+        delete response;
+        delete this;
+      }
+
+    private:
+      std::shared_ptr<OpenResult> pResult;
+  };
+
+  //----------------------------------------------------------------------------
+  //! Open a file for a copy job. Without a cancel check, this is the sync
+  //! open. Else, check each 100 ms whether the job must stop: an open can
+  //! wait for a long time, for example for a server which does not answer.
+  //! On a cancel, the open continues, and the handler takes the file and
+  //! deletes it after the answer. Then file is nullptr.
+  //----------------------------------------------------------------------------
+  XrdCl::XRootDStatus OpenFile( XrdCl::File                 *&file,
+                                const std::string             &url,
+                                XrdCl::OpenFlags::Flags        flags,
+                                XrdCl::Access::Mode            mode,
+                                const std::function<bool()>   &cancelled )
+  {
+    using namespace XrdCl;
+    if( !cancelled )
+      return file->Open( url, flags, mode );
+
+    auto result   = std::make_shared<OpenResult>();
+    auto *handler = new OpenHandler( result );
+
+    XRootDStatus st = file->Open( url, flags, mode, handler );
+    if( !st.IsOK() )
+    {
+      delete handler;
+      return st;
+    }
+
+    std::unique_lock<std::mutex> lock( result->mutex );
+    while( !result->cond.wait_for( lock, std::chrono::milliseconds( 100 ),
+                                   [&]{ return result->done; } ) )
+    {
+      lock.unlock();
+      bool stop = cancelled();
+      lock.lock();
+      if( stop && !result->done )
+      {
+        result->orphan = file;
+        file           = nullptr;
+        return XRootDStatus( stError, errOperationInterrupted, kXR_Cancelled,
+                             "The copy-job has been cancelled!" );
+      }
+    }
+    return result->status;
+  }
 
 
   inline XrdCl::XRootDStatus Translate( std::vector<XrdCl::XAttr>   &in,
@@ -215,11 +332,20 @@ namespace
         return XrdCl::XRootDStatus( XrdCl::stError, XrdCl::errNotImplemented );
       }
 
+      //------------------------------------------------------------------------
+      //! Set the check for a cancel of the job during the open
+      //------------------------------------------------------------------------
+      void SetCancel( std::function<bool()> cancelled )
+      {
+        pCancelled = std::move( cancelled );
+      }
+
     protected:
 
       XrdCl::CheckSumHelper               *pCkSumHelper;
       std::vector<XrdCl::CheckSumHelper*>  pAddCksHelpers;
       bool                                 pContinue;
+      std::function<bool()>                pCancelled;
   };
 
   //----------------------------------------------------------------------------
@@ -344,6 +470,14 @@ namespace
         return empty;
       }
 
+      //------------------------------------------------------------------------
+      //! Set the check for a cancel of the job during the open
+      //------------------------------------------------------------------------
+      void SetCancel( std::function<bool()> cancelled )
+      {
+        pCancelled = std::move( cancelled );
+      }
+
     protected:
       bool pPosc;
       bool pForce;
@@ -352,6 +486,7 @@ namespace
       bool pContinue;
 
       XrdCl::CheckSumHelper    *pCkSumHelper;
+      std::function<bool()>     pCancelled;
   };
 
   //----------------------------------------------------------------------------
@@ -602,7 +737,7 @@ namespace
           pDataConnCB->Cancel();
 
         CleanUpChunks();
-        if( pFile->IsOpen() )
+        if( pFile && pFile->IsOpen() )
           XrdCl::XRootDStatus status = pFile->Close();
         delete pFile;
       }
@@ -621,7 +756,8 @@ namespace
         DefaultEnv::GetEnv()->GetString( "ReadRecovery", value );
         pFile->SetProperty( "ReadRecovery", value );
 
-        XRootDStatus st = pFile->Open( pUrl->GetURL(), OpenFlags::Read );
+        XRootDStatus st = OpenFile( pFile, pUrl->GetURL(), OpenFlags::Read,
+                                    Access::None, pCancelled );
         if( !st.IsOK() )
           return st;
 
@@ -1206,7 +1342,8 @@ namespace
       //------------------------------------------------------------------------
       virtual ~XRootDSourceDynamic()
       {
-        XrdCl::XRootDStatus status = pFile->Close();
+        if( pFile )
+          XrdCl::XRootDStatus status = pFile->Close();
         delete pFile;
       }
 
@@ -1224,7 +1361,8 @@ namespace
         DefaultEnv::GetEnv()->GetString( "ReadRecovery", value );
         pFile->SetProperty( "ReadRecovery", value );
 
-        XRootDStatus st = pFile->Open( pUrl->GetURL(), OpenFlags::Read );
+        XRootDStatus st = OpenFile( pFile, pUrl->GetURL(), OpenFlags::Read,
+                                    Access::None, pCancelled );
         if( !st.IsOK() )
           return st;
 
@@ -1784,7 +1922,8 @@ namespace
 
         Access::Mode mode = Access::UR|Access::UW|Access::GR|Access::OR;
 
-        XrdCl::XRootDStatus st = pFile->Open( pUrl.GetURL(), flags, mode );
+        XrdCl::XRootDStatus st = OpenFile( pFile, pUrl.GetURL(), flags, mode,
+                                           pCancelled );
         if( !st.IsOK() )
           return st;
 
@@ -2536,6 +2675,14 @@ namespace XrdCl
         src.reset( new XRootDSource( &GetSource(), chunkSize, parallelChunks, checkSumType, addcksums, doserver ) );
     }
 
+    //--------------------------------------------------------------------------
+    // An open can wait for a long time, thus it checks for a cancel
+    //--------------------------------------------------------------------------
+    std::function<bool()> cancelled;
+    if( progress )
+      cancelled = [progress, this] { return progress->ShouldCancel( pJobId ); };
+
+    src->SetCancel( cancelled );
     XRootDStatus st = src->Initialize();
     if( !st.IsOK() ) return SourceError( st );
     uint64_t size = src->GetSize() >= 0 ? src->GetSize() : 0;
@@ -2578,6 +2725,7 @@ namespace XrdCl
     dest->SetCoerce( coerce );
     dest->SetMakeDir( makeDir );
     dest->SetContinue( continue_ );
+    dest->SetCancel( cancelled );
     st = dest->Initialize();
     if( !st.IsOK() ) return DestinationError( st );
 
