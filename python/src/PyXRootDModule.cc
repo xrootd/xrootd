@@ -89,7 +89,6 @@ namespace PyXRootD
     PyEval_InitThreads();
 #endif
 
-    FileSystemType.tp_new = PyType_GenericNew;
     if ( PyType_Ready( &FileSystemType ) < 0 ) {
       return NULL;
     }

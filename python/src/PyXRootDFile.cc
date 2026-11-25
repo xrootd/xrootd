@@ -23,6 +23,7 @@
 //------------------------------------------------------------------------------
 
 #include "PyXRootD.hh"
+#include "SyncCall.hh"
 #include "PyXRootDFile.hh"
 #include "AsyncResponseHandler.hh"
 #include "ChunkIterator.hh"
@@ -31,6 +32,7 @@
 #include "XrdCl/XrdClFile.hh"
 #include "XrdCl/XrdClFileSystem.hh"
 
+#include <cstring>
 #include <limits>
 
 namespace PyXRootD
@@ -265,7 +267,9 @@ namespace PyXRootD
     }
 
     else {
-      async( status = self->file->Open( url, flags, mode, timeout ) );
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->file->Open( url, flags, mode, handler, timeout ); }, status ) )
+        return NULL;
     }
 
     pystatus = ConvertType<XrdCl::XRootDStatus>( &status );
@@ -296,7 +300,9 @@ namespace PyXRootD
     }
 
     else {
-      async( status = self->file->Close( timeout ) )
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->file->Close( handler, timeout ); }, status ) )
+        return NULL;
     }
 
     pystatus = ConvertType<XrdCl::XRootDStatus>( &status );
@@ -331,7 +337,9 @@ namespace PyXRootD
 
     else {
       XrdCl::StatInfo *response = 0;
-      async( status = self->file->Stat( force, response, timeout ) );
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->file->Stat( force, handler, timeout ); }, status, response ) )
+        return NULL;
       pyresponse = ConvertType<XrdCl::StatInfo>( response );
       delete response;
     }
@@ -384,10 +392,12 @@ namespace PyXRootD
     //--------------------------------------------------------------------------
     if (!size) {
       XrdCl::StatInfo *info = 0;
-      async( status = self->file->Stat(true, info, timeout) );
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->file->Stat( true, handler, timeout ); }, status, info ) )
+        return NULL;
+      std::unique_ptr<XrdCl::StatInfo> owner( info );
       if( status.IsOK() )
         size = info->GetSize();
-      delete info;
     }
 
     if ( !status.IsOK() ) {
@@ -405,11 +415,16 @@ namespace PyXRootD
     }
 
     else {
-      buffer = new char[size];
-      uint32_t bytesRead = 0;
-      async( status = self->file->Read( offset, size, buffer, bytesRead, timeout ) );
-      pyresponse = PyBytes_FromStringAndSize( buffer, bytesRead );
-      delete[] buffer;
+      Buffers buffers;
+      buffers.emplace_back( new char[size] );
+      buffer = buffers[0].get();
+      XrdCl::ChunkInfo *chunk = 0;
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->file->Read( offset, size, buffer, handler, timeout ); },
+            status, chunk, buffers ) )
+        return NULL;
+      std::unique_ptr<XrdCl::ChunkInfo> owner( chunk );
+      pyresponse = PyBytes_FromStringAndSize( buffer, chunk ? chunk->length : 0 );
     }
 
     pystatus = ConvertType<XrdCl::XRootDStatus>( &status );
@@ -473,6 +488,7 @@ namespace PyXRootD
     while ( offset < off_end )
     {
       chunk.reset( self->ReadChunk( self, offset, chunksize ) );
+      if ( !chunk ) return NULL;
       offset += chunk->GetSize();
 
       // Reached end of file
@@ -557,8 +573,15 @@ namespace PyXRootD
     {
       line = self->ReadLine( self, args, kwds );
 
-      if ( !line || PyUnicode_GET_LENGTH( line ) == 0 )
+      if ( !line ) {
+        Py_DECREF( lines );
+        return NULL;
+      }
+
+      if ( PyUnicode_GET_LENGTH( line ) == 0 ) {
+        Py_DECREF( line );
         break;
+      }
 
       PyList_Append( lines, line );
       Py_DECREF( line );
@@ -568,21 +591,28 @@ namespace PyXRootD
   }
 
   //----------------------------------------------------------------------------
-  //! Read a chunk of the given size from the given offset as a string
+  //! Read a chunk of the given size from the given offset as a string. Return
+  //! nullptr if a signal handler of Python raised an exception.
   //----------------------------------------------------------------------------
   XrdCl::Buffer* File::ReadChunk( File *self, uint64_t offset, uint32_t size )
   {
     XrdCl::XRootDStatus status;
-    XrdCl::Buffer      *buffer;
-    XrdCl::Buffer      *temp;
-    uint32_t            bytesRead = 0;
+    XrdCl::ChunkInfo   *chunk = 0;
+    Buffers             buffers;
 
-    temp = new XrdCl::Buffer( size );
-    status = self->file->Read( offset, size, temp->GetBuffer(), bytesRead );
+    buffers.emplace_back( new char[size] );
+    char *data = buffers[0].get();
 
-    buffer = new XrdCl::Buffer( bytesRead );
-    buffer->Append( temp->GetBuffer(), bytesRead );
-    delete temp;
+    if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+          return self->file->Read( offset, size, data, handler ); },
+          status, chunk, buffers ) )
+      return nullptr;
+
+    std::unique_ptr<XrdCl::ChunkInfo> owner( chunk );
+    uint32_t bytesRead = chunk ? chunk->length : 0;
+
+    XrdCl::Buffer *buffer = new XrdCl::Buffer( bytesRead );
+    buffer->Append( data, bytesRead );
     return buffer;
   }
 
@@ -679,7 +709,18 @@ namespace PyXRootD
     }
 
     else {
-      async( status = self->file->Write( offset, size, buffer, timeout ) );
+      //------------------------------------------------------------------------
+      // After a signal, the client continues to send the data, and Python
+      // can free the bytes object. Thus, the client sends a copy.
+      //------------------------------------------------------------------------
+      Buffers buffers;
+      buffers.emplace_back( new char[size] );
+      memcpy( buffers[0].get(), buffer, size );
+      const char *data = buffers[0].get();
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->file->Write( offset, size, data, handler, timeout ); },
+            status, buffers ) )
+        return NULL;
     }
 
     pystatus = ConvertType<XrdCl::XRootDStatus>( &status );
@@ -711,7 +752,9 @@ namespace PyXRootD
       async( status = self->file->Sync( handler, timeout ) );
     }
     else {
-      async( status = self->file->Sync( timeout ) );
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->file->Sync( handler, timeout ); }, status ) )
+        return NULL;
     }
 
     pystatus = ConvertType<XrdCl::XRootDStatus>( &status );
@@ -754,7 +797,9 @@ namespace PyXRootD
     }
 
     else {
-      async( status = self->file->Truncate( size, timeout ) );
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->file->Truncate( size, handler, timeout ); }, status ) )
+        return NULL;
     }
 
     pystatus = ConvertType<XrdCl::XRootDStatus>( &status );
@@ -834,9 +879,23 @@ namespace PyXRootD
       async( status = self->file->VectorRead( chunks, 0, handler, timeout ) );
     }
     else {
+      //------------------------------------------------------------------------
+      // After a signal, the client continues to read into the buffers of the
+      // chunks. Thus, the request owns them until its answer arrives.
+      //------------------------------------------------------------------------
+      Buffers buffers;
+      for( auto &chunk : chunks )
+        buffers.emplace_back( (char*) chunk.buffer );
+      cg.disarm();
+
       XrdCl::VectorReadInfo *info = 0;
-      async( status = self->file->VectorRead( chunks, 0, info, timeout ) );
-      cg.disarm(); // ConvertType will free chunk buffers
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->file->VectorRead( chunks, 0, handler, timeout ); },
+            status, info, buffers ) )
+        return NULL;
+
+      if( info ) // ConvertType will free chunk buffers
+        for( auto &buffer : buffers ) buffer.release();
       pyresponse = ConvertType<XrdCl::VectorReadInfo>( info );
       delete info;
     }
@@ -887,7 +946,9 @@ namespace PyXRootD
 
     else {
       XrdCl::Buffer *response = 0;
-      async( status = self->file->Fcntl( arg, response, timeout ) );
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->file->Fcntl( arg, handler, timeout ); }, status, response ) )
+        return NULL;
       pyresponse = ConvertType<XrdCl::Buffer>( response );
       delete response;
     }
@@ -927,7 +988,9 @@ namespace PyXRootD
 
     else {
       XrdCl::Buffer *response = 0;
-      async( status = self->file->Visa( response, timeout ) );
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->file->Visa( handler, timeout ); }, status, response ) )
+        return NULL;
       pyresponse = ConvertType<XrdCl::Buffer>( response );
       delete response;
     }
@@ -1043,9 +1106,13 @@ namespace PyXRootD
     }
 
     else {
-      std::vector<XrdCl::XAttrStatus>  result;
-      async( status = self->file->SetXAttr( attrs, result, timeout ) );
-      pyresponse = ConvertType( &result );
+      std::vector<XrdCl::XAttrStatus> *result = 0;
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->file->SetXAttr( attrs, handler, timeout ); }, status, result ) )
+        return NULL;
+      std::unique_ptr<std::vector<XrdCl::XAttrStatus>> owner(
+          result ? result : new std::vector<XrdCl::XAttrStatus>() );
+      pyresponse = ConvertType( owner.get() );
     }
 
     pystatus = ConvertType<XrdCl::XRootDStatus>( &status );
@@ -1103,9 +1170,13 @@ namespace PyXRootD
     }
 
     else {
-      std::vector<XrdCl::XAttr>  result;
-      async( status = self->file->GetXAttr( attrs, result, timeout ) );
-      pyresponse = ConvertType( &result );
+      std::vector<XrdCl::XAttr> *result = 0;
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->file->GetXAttr( attrs, handler, timeout ); }, status, result ) )
+        return NULL;
+      std::unique_ptr<std::vector<XrdCl::XAttr>> owner(
+          result ? result : new std::vector<XrdCl::XAttr>() );
+      pyresponse = ConvertType( owner.get() );
     }
 
     pystatus = ConvertType<XrdCl::XRootDStatus>( &status );
@@ -1163,9 +1234,13 @@ namespace PyXRootD
     }
 
     else {
-      std::vector<XrdCl::XAttrStatus>  result;
-      async( status = self->file->DelXAttr( attrs, result, timeout ) );
-      pyresponse = ConvertType( &result );
+      std::vector<XrdCl::XAttrStatus> *result = 0;
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->file->DelXAttr( attrs, handler, timeout ); }, status, result ) )
+        return NULL;
+      std::unique_ptr<std::vector<XrdCl::XAttrStatus>> owner(
+          result ? result : new std::vector<XrdCl::XAttrStatus>() );
+      pyresponse = ConvertType( owner.get() );
     }
 
     pystatus = ConvertType<XrdCl::XRootDStatus>( &status );
@@ -1202,9 +1277,13 @@ namespace PyXRootD
     }
 
     else {
-      std::vector<XrdCl::XAttr>  result;
-      async( status = self->file->ListXAttr( result, timeout ) );
-      pyresponse = ConvertType( &result );
+      std::vector<XrdCl::XAttr> *result = 0;
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->file->ListXAttr( handler, timeout ); }, status, result ) )
+        return NULL;
+      std::unique_ptr<std::vector<XrdCl::XAttr>> owner(
+          result ? result : new std::vector<XrdCl::XAttr>() );
+      pyresponse = ConvertType( owner.get() );
     }
 
     pystatus = ConvertType<XrdCl::XRootDStatus>( &status );
@@ -1259,7 +1338,9 @@ namespace PyXRootD
     }
 
     else {
-      async( status = self->file->OpenUsingTemplate( *fp->file, url, flags, mode, timeout ) );
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->file->OpenUsingTemplate( *fp->file, url, flags, mode, handler, timeout ); }, status ) )
+        return NULL;
     }
 
     pystatus = ConvertType<XrdCl::XRootDStatus>( &status );
@@ -1366,7 +1447,9 @@ namespace PyXRootD
       async( status = self->file->Clone( locs, handler, timeout ) );
     }
     else {
-      async( status = self->file->Clone( locs, timeout ) );
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->file->Clone( locs, handler, timeout ); }, status ) )
+        return NULL;
     }
 
     PyObject *pystatus = ConvertType<XrdCl::XRootDStatus>( &status );

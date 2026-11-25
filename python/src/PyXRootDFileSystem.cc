@@ -23,6 +23,7 @@
 //------------------------------------------------------------------------------
 
 #include "PyXRootD.hh"
+#include "SyncCall.hh"
 #include "PyXRootDFileSystem.hh"
 #include "PyXRootDCopyProcess.hh"
 #include "AsyncResponseHandler.hh"
@@ -105,7 +106,9 @@ namespace PyXRootD
 
     else {
       XrdCl::LocationInfo *response = 0;
-      async( status = self->filesystem->Locate( path, flags, response, timeout ) );
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->filesystem->Locate( path, flags, handler, timeout ); }, status, response ) )
+        return NULL;
       pyresponse = ConvertType<XrdCl::LocationInfo>( response );
       delete response;
     }
@@ -149,7 +152,9 @@ namespace PyXRootD
 
     else {
       XrdCl::LocationInfo *response = 0;
-      async( status = self->filesystem->DeepLocate( path, flags, response, timeout ) );
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->filesystem->DeepLocate( path, flags, handler, timeout ); }, status, response ) )
+        return NULL;
       pyresponse = ConvertType<XrdCl::LocationInfo>( response );
       delete response;
     }
@@ -188,7 +193,9 @@ namespace PyXRootD
     }
 
     else {
-      async( status = self->filesystem->Mv( source, dest, timeout ) );
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->filesystem->Mv( source, dest, handler, timeout ); }, status ) )
+        return NULL;
     }
 
     pystatus = ConvertType<XrdCl::XRootDStatus>( &status );
@@ -231,7 +238,9 @@ namespace PyXRootD
 
     else {
       XrdCl::Buffer *response = 0;
-      async( status = self->filesystem->Query( queryCode, argbuffer, response, timeout ) );
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->filesystem->Query( queryCode, argbuffer, handler, timeout ); }, status, response ) )
+        return NULL;
       pyresponse = ConvertType<XrdCl::Buffer>( response );
       delete response;
     }
@@ -268,7 +277,9 @@ namespace PyXRootD
     }
 
     else {
-      async( status = self->filesystem->Truncate( path, size, timeout ) );
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->filesystem->Truncate( path, size, handler, timeout ); }, status ) )
+        return NULL;
     }
 
     pystatus = ConvertType<XrdCl::XRootDStatus>( &status );
@@ -301,7 +312,9 @@ namespace PyXRootD
     }
 
     else {
-      async( status = self->filesystem->Rm( path, timeout ) );
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->filesystem->Rm( path, handler, timeout ); }, status ) )
+        return NULL;
     }
 
     pystatus = ConvertType<XrdCl::XRootDStatus>( &status );
@@ -345,7 +358,9 @@ namespace PyXRootD
     }
 
     else {
-      async( status = self->filesystem->MkDir( path, flags, mode, timeout ) );
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->filesystem->MkDir( path, flags, mode, handler, timeout ); }, status ) )
+        return NULL;
     }
 
     pystatus = ConvertType<XrdCl::XRootDStatus>( &status );
@@ -378,7 +393,9 @@ namespace PyXRootD
     }
 
     else {
-      async( status = self->filesystem->RmDir( path, timeout ) );
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->filesystem->RmDir( path, handler, timeout ); }, status ) )
+        return NULL;
     }
 
     pystatus = ConvertType<XrdCl::XRootDStatus>( &status );
@@ -417,7 +434,9 @@ namespace PyXRootD
     }
 
     else {
-      async( status = self->filesystem->ChMod( path, mode, timeout ) );
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->filesystem->ChMod( path, mode, handler, timeout ); }, status ) )
+        return NULL;
     }
 
     pystatus = ConvertType<XrdCl::XRootDStatus>( &status );
@@ -448,7 +467,9 @@ namespace PyXRootD
     }
 
     else {
-      async( status = self->filesystem->Ping( timeout ) );
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->filesystem->Ping( handler, timeout ); }, status ) )
+        return NULL;
     }
 
     pystatus = ConvertType<XrdCl::XRootDStatus>( &status );
@@ -482,7 +503,10 @@ namespace PyXRootD
 
     else {
       XrdCl::StatInfo *response = 0;
-      async( status = self->filesystem->Stat( path, response, timeout ) );
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->filesystem->Stat( path, handler, timeout ); },
+            status, response ) )
+        return NULL;
       pyresponse = ConvertType<XrdCl::StatInfo>( response );
       delete response;
     }
@@ -519,7 +543,9 @@ namespace PyXRootD
 
     else {
       XrdCl::StatInfoVFS *response = 0;
-      async( status = self->filesystem->StatVFS( path, response, timeout ) );
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->filesystem->StatVFS( path, handler, timeout ); }, status, response ) )
+        return NULL;
       pyresponse = ConvertType<XrdCl::StatInfoVFS>( response );
       delete response;
     }
@@ -554,7 +580,9 @@ namespace PyXRootD
 
     else {
       XrdCl::ProtocolInfo *response = 0;
-      async( status = self->filesystem->Protocol( response, timeout ) );
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->filesystem->Protocol( handler, timeout ); }, status, response ) )
+        return NULL;
       pyresponse = ConvertType<XrdCl::ProtocolInfo>( response );
       delete response;
     }
@@ -597,10 +625,27 @@ namespace PyXRootD
     }
 
     else {
-      XrdCl::DirectoryList *list = 0;
-      async( status = self->filesystem->DirList( path, flags, list, timeout ) );
-      pyresponse = ConvertType<XrdCl::DirectoryList>( list );
-      delete list;
+      //------------------------------------------------------------------------
+      // The dirlist of XrdCl can send many requests, for example a stat of
+      // each entry. Thus, it runs in a thread of its own. The thread owns all
+      // the objects which it uses, because it continues after a signal.
+      //------------------------------------------------------------------------
+      struct Listing
+      {
+        XrdCl::XRootDStatus   status;
+        XrdCl::DirectoryList *list = nullptr;
+        ~Listing() { delete list; }
+      };
+
+      auto listing = std::make_shared<Listing>();
+      if( !SyncThread( [fs = self->filesystem, dir = std::string( path ),
+                        flags, timeout, listing] {
+            listing->status = fs->DirList( dir, flags, listing->list, timeout );
+          } ) )
+        return NULL;
+
+      status     = listing->status;
+      pyresponse = ConvertType<XrdCl::DirectoryList>( listing->list );
     }
 
     pystatus = ConvertType<XrdCl::XRootDStatus>( &status );
@@ -635,7 +680,9 @@ namespace PyXRootD
 
     else {
       XrdCl::Buffer *response = 0;
-      async( status = self->filesystem->SendInfo( info, response, timeout ) );
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->filesystem->SendInfo( info, handler, timeout ); }, status, response ) )
+        return NULL;
       pyresponse = ConvertType<XrdCl::Buffer>( response );
       delete response;
     }
@@ -698,8 +745,10 @@ namespace PyXRootD
 
     else {
       XrdCl::Buffer *response = 0;
-      async( status = self->filesystem->Prepare( files, flags, priority, response,
-                                          timeout ) );
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->filesystem->Prepare( files, flags, priority, handler,
+                                              timeout ); }, status, response ) )
+        return NULL;
       pyresponse = ConvertType<XrdCl::Buffer>( response );
       delete response;
     }
@@ -840,9 +889,13 @@ namespace PyXRootD
     }
 
     else {
-      std::vector<XrdCl::XAttrStatus>  result;
-      async( status = self->filesystem->SetXAttr( path, attrs, result, timeout ) );
-      pyresponse = ConvertType( &result );
+      std::vector<XrdCl::XAttrStatus> *result = 0;
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->filesystem->SetXAttr( path, attrs, handler, timeout ); }, status, result ) )
+        return NULL;
+      std::unique_ptr<std::vector<XrdCl::XAttrStatus>> owner(
+          result ? result : new std::vector<XrdCl::XAttrStatus>() );
+      pyresponse = ConvertType( owner.get() );
     }
 
     pystatus = ConvertType<XrdCl::XRootDStatus>( &status );
@@ -899,9 +952,13 @@ namespace PyXRootD
     }
 
     else {
-      std::vector<XrdCl::XAttr>  result;
-      async( status = self->filesystem->GetXAttr( path, attrs, result, timeout ) );
-      pyresponse = ConvertType( &result );
+      std::vector<XrdCl::XAttr> *result = 0;
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->filesystem->GetXAttr( path, attrs, handler, timeout ); }, status, result ) )
+        return NULL;
+      std::unique_ptr<std::vector<XrdCl::XAttr>> owner(
+          result ? result : new std::vector<XrdCl::XAttr>() );
+      pyresponse = ConvertType( owner.get() );
     }
 
     pystatus = ConvertType<XrdCl::XRootDStatus>( &status );
@@ -958,9 +1015,13 @@ namespace PyXRootD
     }
 
     else {
-      std::vector<XrdCl::XAttrStatus>  result;
-      async( status = self->filesystem->DelXAttr( path, attrs, result, timeout ) );
-      pyresponse = ConvertType( &result );
+      std::vector<XrdCl::XAttrStatus> *result = 0;
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->filesystem->DelXAttr( path, attrs, handler, timeout ); }, status, result ) )
+        return NULL;
+      std::unique_ptr<std::vector<XrdCl::XAttrStatus>> owner(
+          result ? result : new std::vector<XrdCl::XAttrStatus>() );
+      pyresponse = ConvertType( owner.get() );
     }
 
     pystatus = ConvertType<XrdCl::XRootDStatus>( &status );
@@ -995,9 +1056,13 @@ namespace PyXRootD
     }
 
     else {
-      std::vector<XrdCl::XAttr>  result;
-      async( status = self->filesystem->ListXAttr( path, result, timeout ) );
-      pyresponse = ConvertType( &result );
+      std::vector<XrdCl::XAttr> *result = 0;
+      if( !SyncCall( [&]( XrdCl::ResponseHandler *handler ) {
+            return self->filesystem->ListXAttr( path, handler, timeout ); }, status, result ) )
+        return NULL;
+      std::unique_ptr<std::vector<XrdCl::XAttr>> owner(
+          result ? result : new std::vector<XrdCl::XAttr>() );
+      pyresponse = ConvertType( owner.get() );
     }
 
     pystatus = ConvertType<XrdCl::XRootDStatus>( &status );

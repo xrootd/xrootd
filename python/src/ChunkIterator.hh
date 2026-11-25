@@ -89,6 +89,8 @@ namespace PyXRootD
                                                   self->chunksize);
     PyObject *pychunk = NULL;
 
+    if ( !chunk ) return NULL;
+
     if ( chunk->GetSize() == 0 ) {
       //------------------------------------------------------------------------
       // Raise StopIteration exception when we are done

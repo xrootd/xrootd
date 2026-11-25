@@ -31,6 +31,9 @@
 
 #include "XrdCl/XrdClFileSystem.hh"
 
+#include <memory>
+#include <new>
+
 namespace PyXRootD
 {
   //----------------------------------------------------------------------------
@@ -67,7 +70,11 @@ namespace PyXRootD
     public:
       PyObject_HEAD
       URL *url;
-      XrdCl::FileSystem *filesystem;
+
+      //------------------------------------------------------------------------
+      //! A dirlist can use the file system after the end of this object
+      //------------------------------------------------------------------------
+      std::shared_ptr<XrdCl::FileSystem> filesystem;
   };
 
   PyDoc_STRVAR(filesystem_type_doc, "FileSystem object (internal)");
@@ -129,6 +136,18 @@ namespace PyXRootD
     };
 
   //----------------------------------------------------------------------------
+  //! __new__() equivalent. Python does not construct the C++ members.
+  //----------------------------------------------------------------------------
+  static PyObject* FileSystem_new( PyTypeObject *type, PyObject *args,
+                                   PyObject *kwds )
+  {
+    FileSystem *self = (FileSystem*) PyType_GenericNew( type, args, kwds );
+    if ( self )
+      new( &self->filesystem ) std::shared_ptr<XrdCl::FileSystem>();
+    return (PyObject*) self;
+  }
+
+  //----------------------------------------------------------------------------
   //! __init__() equivalent
   //----------------------------------------------------------------------------
   static int FileSystem_init( FileSystem *self, PyObject *args )
@@ -138,7 +157,7 @@ namespace PyXRootD
     if ( !self->url )
       return -1;
 
-    self->filesystem = new XrdCl::FileSystem( *self->url->url );
+    self->filesystem = std::make_shared<XrdCl::FileSystem>( *self->url->url );
     return 0;
   }
 
@@ -147,7 +166,7 @@ namespace PyXRootD
   //----------------------------------------------------------------------------
   static void FileSystem_dealloc( FileSystem *self )
   {
-    delete self->filesystem;
+    self->filesystem.~shared_ptr();
     Py_XDECREF( self->url );
     Py_TYPE(self)->tp_free( (PyObject*) self );
   }
@@ -202,6 +221,8 @@ namespace PyXRootD
     0,                                          /* tp_descr_set */
     0,                                          /* tp_dictoffset */
     (initproc) FileSystem_init,                 /* tp_init */
+    0,                                          /* tp_alloc */
+    FileSystem_new,                             /* tp_new */
   };
 }
 
