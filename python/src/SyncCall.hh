@@ -246,6 +246,61 @@ namespace PyXRootD
 
     return !started || WaitForSignals( *result );
   }
+
+  //----------------------------------------------------------------------------
+  //! Run work() in a new thread, and wait for its end. This is for work which
+  //! uses objects of the caller, and which can stop early. If a signal handler
+  //! raises an exception, call cancel(), and wait for the end of the work.
+  //! Then return false, with the first exception of the handlers set.
+  //----------------------------------------------------------------------------
+  template<typename Work, typename Cancel>
+  bool CancelThread( Work &&work, Cancel &&cancel )
+  {
+    SyncResult  result;
+    std::thread runner;
+    bool        started = true;
+
+    Py_BEGIN_ALLOW_THREADS
+    try
+    {
+      runner = std::thread( [&] {
+        work();
+        {
+          std::lock_guard<std::mutex> lock( result.mutex );
+          result.done = true;
+        }
+        result.cond.notify_all();
+      } );
+    }
+    catch( const std::system_error& )
+    {
+      started = false;
+      work();
+    }
+    Py_END_ALLOW_THREADS
+
+    if( !started ) return true;
+
+    PyObject *type = nullptr, *value = nullptr, *traceback = nullptr;
+    while( !WaitForSignals( result ) )
+    {
+      if( type )
+      {
+        PyErr_Clear();
+        continue;
+      }
+      PyErr_Fetch( &type, &value, &traceback );
+      cancel();
+    }
+
+    Py_BEGIN_ALLOW_THREADS
+    runner.join();
+    Py_END_ALLOW_THREADS
+
+    if( !type ) return true;
+    PyErr_Restore( type, value, traceback );
+    return false;
+  }
 }
 
 #endif

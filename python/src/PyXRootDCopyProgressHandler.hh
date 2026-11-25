@@ -30,6 +30,8 @@
 #include "XrdCl/XrdClPropertyList.hh"
 #include "XrdCl/XrdClURL.hh"
 
+#include <atomic>
+
 namespace PyXRootD
 {
   //----------------------------------------------------------------------------
@@ -69,8 +71,35 @@ namespace PyXRootD
       //------------------------------------------------------------------------
       virtual bool ShouldCancel(uint32_t jobNum);
 
+      //------------------------------------------------------------------------
+      //! Cancel all jobs from now on
+      //------------------------------------------------------------------------
+      void Cancel() { cancelled = true; }
+
+      //------------------------------------------------------------------------
+      //! Keep the first exception of a call of the Python handler, and cancel
+      //! the jobs. The caller holds the global interpreter lock.
+      //------------------------------------------------------------------------
+      void KeepError();
+
+      //------------------------------------------------------------------------
+      //! Set the kept exception as the current exception, if any. Return
+      //! true in that case. The caller holds the global interpreter lock.
+      //------------------------------------------------------------------------
+      bool RestoreError();
+
+      //------------------------------------------------------------------------
+      //! Forget the kept exception. The caller holds the interpreter lock.
+      //------------------------------------------------------------------------
+      void ClearError();
+
     public:
       PyObject *handler;
+
+    private:
+      std::atomic<bool> cancelled{ false };
+      PyObject *errorType = nullptr, *errorValue = nullptr,
+               *errorTraceback = nullptr;
   };
 }
 #endif /* PYXROOTD_COPY_PROGRESS_HANDLER_HH_ */

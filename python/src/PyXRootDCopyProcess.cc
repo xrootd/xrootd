@@ -24,6 +24,7 @@
 //------------------------------------------------------------------------------
 
 #include "PyXRootDCopyProcess.hh"
+#include "SyncCall.hh"
 #include "PyXRootDCopyProgressHandler.hh"
 #include "XrdCl/XrdClConstants.hh"
 #include "XrdCl/XrdClDefaultEnv.hh"
@@ -188,20 +189,36 @@ namespace PyXRootD
     (void) CopyProcessType;   // Suppress unused variable warning
     static const char          *kwlist[]   = { "handler", NULL };
     PyObject                   *pyhandler  = 0;
-    std::unique_ptr<XrdCl::CopyProgressHandler> handler;
 
     if( !PyArg_ParseTupleAndKeywords( args, kwds, "|O", (char**) kwlist,
         &pyhandler ) ) return NULL;
 
-    handler = std::make_unique<CopyProgressHandler>( pyhandler );
-    XrdCl::XRootDStatus status;
+    auto progress = std::make_unique<CopyProgressHandler>( pyhandler );
+    XrdCl::CopyProcess  *process = self->process;
+    XrdCl::XRootDStatus  status;
 
     //--------------------------------------------------------------------------
-    //! Allow other threads to acquire the GIL while the copy jobs are running
+    // The jobs run in another thread, and this thread waits for them. Thus,
+    // Python can run its signal handlers in the main thread. If one of them
+    // raises an exception, the jobs stop at their next check for a cancel,
+    // and the call raises the exception.
     //--------------------------------------------------------------------------
-    Py_BEGIN_ALLOW_THREADS
-    status = self->process->Run( handler.get() );
-    Py_END_ALLOW_THREADS
+    bool finished = CancelThread(
+      [&] { status = process->Run( progress.get() ); },
+      [&] { progress->Cancel(); } );
+
+    //--------------------------------------------------------------------------
+    // After a signal, raise the exception of the signal handler. Else, raise
+    // the first exception of the Python handler, if any.
+    //--------------------------------------------------------------------------
+    if( !finished )
+    {
+      progress->ClearError();
+      return NULL;
+    }
+
+    if( progress->RestoreError() )
+      return NULL;
 
     PyObject *tuple = PyTuple_New(2);
     PyTuple_SetItem(tuple, 0, ConvertType(&status));

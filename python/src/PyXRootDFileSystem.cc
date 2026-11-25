@@ -32,6 +32,8 @@
 #include "XrdCl/XrdClFileSystem.hh"
 #include "XrdCl/XrdClCopyProcess.hh"
 
+#include <atomic>
+
 namespace PyXRootD
 {
   //----------------------------------------------------------------------------
@@ -70,8 +72,6 @@ namespace PyXRootD
     Py_DECREF( pystatus );
 
     pystatus = copyprocess->Run( copyprocess, PyTuple_New(0), PyDict_New() );
-    if ( !pystatus ) return NULL;
-
     Py_DECREF( copyprocess );
     return pystatus;
   }
@@ -828,7 +828,20 @@ namespace PyXRootD
     if( !st.IsOK() )
       return ConvertType<XrdCl::XRootDStatus>( &st );
 
-    st = process.Run( 0 );
+    //--------------------------------------------------------------------------
+    // The copy runs in another thread, thus Python can run its signal
+    // handlers. If one of them raises an exception, the copy stops.
+    //--------------------------------------------------------------------------
+    struct CancelHandler: public XrdCl::CopyProgressHandler
+    {
+      bool ShouldCancel( uint32_t ) override { return cancelled; }
+      std::atomic<bool> cancelled{ false };
+    } handler;
+
+    if( !CancelThread( [&] { st = process.Run( &handler ); },
+                       [&] { handler.cancelled = true; } ) )
+      return NULL;
+
     return ConvertType<XrdCl::XRootDStatus>( &st );
   }
 

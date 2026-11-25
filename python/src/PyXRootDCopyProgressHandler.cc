@@ -45,6 +45,7 @@ namespace PyXRootD
       ret = PyObject_CallMethod( handler, (char*)"begin", (char*)"(HHss)",
                                  jobNum, jobTotal, source->GetURL().c_str(),
                                  target->GetURL().c_str() );
+      if( !ret ) KeepError();
       Py_XDECREF(ret);
     }
 
@@ -65,6 +66,7 @@ namespace PyXRootD
     {
       ret = PyObject_CallMethod( handler, (char*)"end", (char*)"HO",
                                  jobNum, pyresult );
+      if( !ret ) KeepError();
       Py_XDECREF(ret);
     }
     Py_XDECREF(pyresult);
@@ -84,6 +86,7 @@ namespace PyXRootD
     {
       ret = PyObject_CallMethod( handler, (char*)"update", (char*)"HKK",
                                  jobNum, bytesProcessed, bytesTotal );
+      if( !ret ) KeepError();
       Py_XDECREF(ret);
     }
 
@@ -95,6 +98,7 @@ namespace PyXRootD
   //----------------------------------------------------------------------------
   bool CopyProgressHandler::ShouldCancel( uint32_t jobNum )
   {
+    if( cancelled ) return true;
     PyGILState_STATE state = PyGILState_Ensure();
     bool             ret   = false;
     if(handler)
@@ -107,8 +111,41 @@ namespace PyXRootD
           ret = (val == Py_True);
         Py_DECREF(val);
       }
+      else KeepError();
     }
     PyGILState_Release(state);
-    return ret;
+    return ret || cancelled;
+  }
+
+  //----------------------------------------------------------------------------
+  // Keep the first exception of the Python handler, and cancel the jobs
+  //----------------------------------------------------------------------------
+  void CopyProgressHandler::KeepError()
+  {
+    if( errorType ) PyErr_Clear();
+    else PyErr_Fetch( &errorType, &errorValue, &errorTraceback );
+    Cancel();
+  }
+
+  //----------------------------------------------------------------------------
+  // Set the kept exception as the current exception
+  //----------------------------------------------------------------------------
+  bool CopyProgressHandler::RestoreError()
+  {
+    if( !errorType ) return false;
+    PyErr_Restore( errorType, errorValue, errorTraceback );
+    errorType = errorValue = errorTraceback = nullptr;
+    return true;
+  }
+
+  //----------------------------------------------------------------------------
+  // Forget the kept exception
+  //----------------------------------------------------------------------------
+  void CopyProgressHandler::ClearError()
+  {
+    Py_XDECREF( errorType );
+    Py_XDECREF( errorValue );
+    Py_XDECREF( errorTraceback );
+    errorType = errorValue = errorTraceback = nullptr;
   }
 }
