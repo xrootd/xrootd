@@ -378,16 +378,24 @@ namespace PyXRootD
     offset = (uint64_t)tmp_offset;
     size = (uint32_t)tmp_size;
 
+    //--------------------------------------------------------------------------
+    // Without a size, read the whole file. If the stat fails, return its
+    // status, and do not read.
+    //--------------------------------------------------------------------------
     if (!size) {
       XrdCl::StatInfo *info = 0;
-      async( XrdCl::XRootDStatus status = self->file->Stat(true, info, timeout) );
-      size = info->GetSize();
-      if (info) delete info;
+      async( status = self->file->Stat(true, info, timeout) );
+      if( status.IsOK() )
+        size = info->GetSize();
+      delete info;
     }
 
-    buffer = new char[size];
+    if ( !status.IsOK() ) {
+      pyresponse = PyBytes_FromStringAndSize( "", 0 );
+    }
 
-    if ( callback && callback != Py_None ) {
+    else if ( callback && callback != Py_None ) {
+      buffer = new char[size];
       XrdCl::ResponseHandler *handler = GetHandler<XrdCl::ChunkInfo>( callback );
       if ( !handler ) {
         delete[] buffer;
@@ -397,6 +405,7 @@ namespace PyXRootD
     }
 
     else {
+      buffer = new char[size];
       uint32_t bytesRead = 0;
       async( status = self->file->Read( offset, size, buffer, bytesRead, timeout ) );
       pyresponse = PyBytes_FromStringAndSize( buffer, bytesRead );
