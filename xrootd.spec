@@ -121,7 +121,7 @@ Group:		System Environment/Daemons
 Requires:	%{name}-libs%{?_isa} = %{epoch}:%{version}-%{release}
 Requires:	%{name}-client%{?_isa} = %{epoch}:%{version}-%{release}
 Requires:	%{name}-server-libs%{?_isa} = %{epoch}:%{version}-%{release}
-Requires:	expect
+Requires:	util-linux
 Requires:	logrotate
 %{?sysusers_requires_compat}
 %{?systemd_requires}

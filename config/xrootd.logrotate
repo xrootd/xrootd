@@ -1,15 +1,15 @@
 /var/log/xrootd/*/*.log /var/log/xrootd/*.log
 {
-  # if the xrootd log rotate is enabled don't do anything
-  # (by convention if xrootd log rotate is enabled the
-  # .lock file exists)
+  # The xrootd account owns the log directory. Thus, it can choose the names
+  # of the files and replace them at any time. logrotate runs the scripts
+  # below as root, also with "su". The scripts must use the path only as
+  # data in a quoted variable, and must write as the xrootd account.
+  su xrootd xrootd
+
+  # When the daemon rotates its own log, it makes the file .lock in the
+  # directory of the log. Then logrotate must not rotate the log.
   prerotate
-    LOCK=`dirname $1`/.lock
-    if [ -f $LOCK ]; then
-      exit 1
-    else
-      exit 0
-    fi
+    [ ! -f "${1%/*}/.lock" ]
   endscript
   dateext
   missingok
@@ -19,10 +19,16 @@
   notifempty
   daily
   compress
+
+  # The daemon started with "-k fifo" opens its log again when it reads the
+  # named pipe .<log name> next to the log. The open does not block when no
+  # daemon reads the pipe, and does not follow a symbolic link.
   postrotate
-    PIPE=`dirname $1`/.`basename $1`
-    if [ -p "$PIPE" ]; then
-      /usr/bin/expect -c "set timeout 2; spawn /bin/sh -c \"echo ping > $PIPE\"; expect timeout { exit 1 } eof { exit 0 }" > /dev/null;
+    PIPE="${1%/*}/.${1##*/}"
+    if [ -p "$PIPE" ] && [ ! -L "$PIPE" ]; then
+      echo ping | setpriv --reuid=xrootd --regid=xrootd --clear-groups \
+        dd of="$PIPE" oflag=nonblock,nofollow conv=notrunc,nocreat status=none \
+        2>/dev/null || :
     fi
   endscript
 }
