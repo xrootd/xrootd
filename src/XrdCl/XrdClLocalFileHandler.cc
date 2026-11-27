@@ -398,7 +398,7 @@ namespace XrdCl
     size_t bytesWritten = 0;
     while( bytesWritten < size )
     {
-      ssize_t ret = pwrite( fd, buff, size, offset );
+      ssize_t ret = pwrite( fd, buff, size - bytesWritten, offset );
       if( ret < 0 )
       {
         Log *log = DefaultEnv::GetLog();
