@@ -17,6 +17,7 @@
 //------------------------------------------------------------------------------
 
 #include "XrdCl/XrdClForkHandler.hh"
+#include "XrdCl/XrdClStopAtExit.hh"
 #include "XrdCl/XrdClConstants.hh"
 #include "XrdCl/XrdClLog.hh"
 #include "XrdCl/XrdClDefaultEnv.hh"
@@ -90,7 +91,12 @@ namespace XrdCl
       (*itFs)->UnLock();
 
     pFileTimer->UnLock();
-    if( pPostMaster )
+    //--------------------------------------------------------------------------
+    // A fork in an exit handler after the stop at exit must not start the
+    // threads again: they would then run during the cleanup of OpenSSL and
+    // the static destructors
+    //--------------------------------------------------------------------------
+    if( pPostMaster && !gStoppedAtExit.load( std::memory_order_relaxed ) )
       pPostMaster->Start();
 
     pMutex.UnLock();
@@ -123,7 +129,7 @@ namespace XrdCl
       (*itFs)->UnLock();
 
     pFileTimer->UnLock();
-    if( pPostMaster )
+    if( pPostMaster && !gStoppedAtExit.load( std::memory_order_relaxed ) )
     {
       pPostMaster->Finalize();
       pPostMaster->Initialize();

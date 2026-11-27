@@ -412,11 +412,8 @@ bool XrdSys::IOEvents::PollE::Process(int curr)
 
 void XrdSys::IOEvents::PollE::Shutdown()
 {
-   static XrdSysMutex shutMutex;
-
-// To avoid race conditions, we serialize this code
-//
-   shutMutex.Lock();
+// Poller::Stop() calls this under adMutex, after the poller thread stopped.
+// The table and the descriptor belong to this poller only.
 
 // Release the poll table
 //
@@ -425,8 +422,4 @@ void XrdSys::IOEvents::PollE::Shutdown()
 // Close the epoll file descriptor
 //
    if (pollDfd >= 0) {close(pollDfd); pollDfd = -1;}
-
-// All done
-//
-   shutMutex.UnLock();
 }

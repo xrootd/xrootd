@@ -33,6 +33,15 @@
 
 static std::unique_ptr<XrdTlsContext> tlsContext = nullptr;
 
+//------------------------------------------------------------------------------
+// The poller thread calls InitTLS() at each handshake. The destructor of an
+// object at namespace scope runs after the exit handler of XrdCl, which stops
+// the threads. The destructor of a static object in a function runs before
+// it, because the first call registers it after the exit handler. On macOS,
+// a lock of a destroyed std::mutex throws an exception.
+//------------------------------------------------------------------------------
+static std::mutex tlsMutex;
+
 namespace
 {
   //------------------------------------------------------------------------
@@ -95,8 +104,7 @@ namespace XrdCl
 {
   bool InitTLS()
   {
-    static std::mutex tls_mutex;
-    std::lock_guard<std::mutex> tls_lock(tls_mutex);
+    std::lock_guard<std::mutex> tls_lock(tlsMutex);
 
     if (tlsContext)
       return true;

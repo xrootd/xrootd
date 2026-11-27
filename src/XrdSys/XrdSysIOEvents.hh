@@ -434,6 +434,7 @@ struct  PipeData;
 
         void  CbkTMO();
         bool  CbkXeq(Channel *cP, int events, int eNum, const char *eTxt);
+        void  ConfirmCmds();
 inline  int   GetFault(Channel *cP)   {return cP->chFault;}
 inline  int   GetPollEnt(Channel *cP) {return cP->pollEnt;}
         int   GetRequest();
@@ -509,6 +510,7 @@ int             pipeBlen;   // Number of outstanding bytes
 unsigned char   tmoMask;    // Timeout mask
 CPP_ATOMIC_TYPE(bool) wakePend;   // Wakeup is effectively pending (don't send)
 bool            chDead;     // True if channel deleted by callback
+int             exclNum;    // Excludes which run without adMutex
 
 static time_t   maxTime;    // Maximum time allowed
 
@@ -527,6 +529,7 @@ static Poller *newPoller(int pFD[2], int &eNum, const char **eTxt);
 
 XrdSysMutex    adMutex; // Mutex for adding & detaching channels
 XrdSysMutex    toMutex; // Mutex for handling the timeout list
+XrdSysMutex    cmdMutex;// Mutex for the writes to cmdFD and its close
 };
 };
 };

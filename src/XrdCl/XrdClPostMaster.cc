@@ -30,6 +30,7 @@
 #include "XrdCl/XrdClConstants.hh"
 #include "XrdCl/XrdClLog.hh"
 #include "XrdCl/XrdClRedirectorRegistry.hh"
+#include "XrdCl/XrdClStopAtExit.hh"
 
 #include "XrdSys/XrdSysPthread.hh"
 
@@ -37,6 +38,8 @@
 
 namespace XrdCl
 {
+  std::atomic<bool> gStoppedAtExit{ false };
+
   struct ConnErrJob : public Job
   {
     ConnErrJob( const URL &url, const XRootDStatus &status,
@@ -224,11 +227,19 @@ namespace XrdCl
     if( !pImpl->pInitialized || !pImpl->pRunning )
       return true;
 
+    //--------------------------------------------------------------------------
+    // Stop in the reverse order of the start. The workers stop first: a
+    // callback which runs can wait for a response or a timeout, which only
+    // the poller and the task manager can give. A task can connect a stream
+    // again, which adds a socket to the poller, thus the task manager stops
+    // before the poller. A callback of the poller can still register a task
+    // or queue a job after their stop, and they then do not run.
+    //--------------------------------------------------------------------------
     if( !pImpl->pJobManager->Stop() )
       return false;
-    if( !pImpl->pPoller->Stop() )
-      return false;
     if( !pImpl->pTaskManager->Stop() )
+      return false;
+    if( !pImpl->pPoller->Stop() )
       return false;
     pImpl->pRunning = false;
     return true;
@@ -251,6 +262,10 @@ namespace XrdCl
                                  bool          stateful,
                                  time_t        expires )
   {
+    if( gStoppedAtExit.load( std::memory_order_relaxed ) )
+      return XRootDStatus( stError, errInvalidOp, 0,
+                           "the client threads stopped at exit" );
+
     auto channel = pImpl->GetChannel( url );
 
     if( !channel )

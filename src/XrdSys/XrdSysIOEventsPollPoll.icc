@@ -512,19 +512,12 @@ bool XrdSys::IOEvents::PollPoll::Process()
 
 void XrdSys::IOEvents::PollPoll::Shutdown()
 {
-   static XrdSysMutex shutMutex;
-
-// To avoid race conditions, we serialize this code
-//
-   shutMutex.Lock();
+// Poller::Stop() calls this under adMutex, after the poller thread stopped.
+// The table and the descriptor belong to this poller only.
 
 // Release the appendages
 //
    if (pollTab) {free(pollTab); pollTab = 0;}
    if (pnewTab) {free(pnewTab); pnewTab = 0;}
    if (chnlTab) {free(chnlTab); chnlTab = 0;}
-
-// All done
-//
-   shutMutex.UnLock();
 }

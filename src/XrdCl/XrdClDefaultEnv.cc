@@ -19,6 +19,7 @@
 #include "XrdCl/XrdClDefaultEnv.hh"
 #include "XrdCl/XrdClConstants.hh"
 #include "XrdCl/XrdClPostMaster.hh"
+#include "XrdCl/XrdClStopAtExit.hh"
 #include "XrdCl/XrdClLog.hh"
 #include "XrdCl/XrdClForkHandler.hh"
 #include "XrdCl/XrdClFileTimer.hh"
@@ -33,6 +34,8 @@
 #include "XrdSys/XrdSysUtils.hh"
 #include "XrdSys/XrdSysPwd.hh"
 #include "XrdVersion.hh"
+
+#include <openssl/crypto.h>
 
 #include <libgen.h>
 #include <cstring>
@@ -237,7 +240,7 @@ namespace XrdCl
   //----------------------------------------------------------------------------
   // Statics
   //----------------------------------------------------------------------------
-  XrdSysMutex        DefaultEnv::sInitMutex;
+  XrdSysMutex        DefaultEnv::sInitMutex; // not used, kept for the ABI
   Env               *DefaultEnv::sEnv                = 0;
   PostMaster        *DefaultEnv::sPostMaster         = 0;
   Log               *DefaultEnv::sLog                = 0;
@@ -458,6 +461,24 @@ namespace XrdCl
     return XrdVERSION;
   }
 
+  namespace
+  {
+    //--------------------------------------------------------------------------
+    // The lock of the lazy initialization. The last EnvInitializer calls
+    // DefaultEnv::Finalize() from a static destructor, which can run after
+    // the destructors of the statics of this file, and Finalize() still takes
+    // the lock, for example in GetMonitor() from the destructor of a stream
+    // (#3028). Initialize() makes this mutex in the constructor of the first
+    // EnvInitializer, thus it is destroyed after the destructor of that
+    // EnvInitializer, which is the last one.
+    //--------------------------------------------------------------------------
+    XrdSysMutex &InitMutex()
+    {
+      static XrdSysMutex mutex;
+      return mutex;
+    }
+  }
+
   //----------------------------------------------------------------------------
   // Get default post master
   //----------------------------------------------------------------------------
@@ -467,7 +488,7 @@ namespace XrdCl
 
     if( unlikely( !postMaster ) )
     {
-      XrdSysMutexHelper scopedLock( sInitMutex );
+      XrdSysMutexHelper scopedLock( InitMutex() );
       postMaster = AtomicGet(sPostMaster);
 
       if( postMaster )
@@ -492,10 +513,54 @@ namespace XrdCl
 
       sForkHandler->RegisterPostMaster( postMaster );
       postMaster->GetTaskManager()->RegisterTask( sFileTimer, time(0), false );
-      AtomicCAS(sPostMaster, sPostMaster, postMaster);
+      AtomicCAS(sPostMaster, (PostMaster*)0, postMaster);
+
+      //------------------------------------------------------------------------
+      // Stop the threads before the process exits. Exit handlers run in the
+      // reverse order of registration. Thus, we initialize OpenSSL first, so
+      // that our handler runs before the OPENSSL_cleanup() handler, and
+      // before the static destructors. Exit handlers also run without the
+      // locks of the dynamic loader, unlike the library destructors on musl.
+      // OpenSSL registers its handler only for an initialization with
+      // options, and it does not load its configuration for these options.
+      //
+      // A request after the stop would wait forever for its response, thus
+      // the post master refuses requests from the start of the stop on.
+      // A request of another thread at the same time can stay without a
+      // response, but that thread ends with the process.
+      //
+      // Limits of the stop:
+      // - An exit handler of the program which was registered before this
+      //   one runs after the stop. Its requests fail at once, also the
+      //   pipelines (XrdClOperations.hh) of a program which was built with
+      //   this version of the header.
+      // - The stop waits for the callbacks which run. A callback must not
+      //   wait for an exit handler of the program, which runs later.
+      //------------------------------------------------------------------------
+      OPENSSL_init_crypto( OPENSSL_INIT_LOAD_CRYPTO_STRINGS, nullptr );
+      atexit( [] { StopAtExit(); } );
     }
 
     return postMaster;
+  }
+
+  //----------------------------------------------------------------------------
+  // Stop the threads of the client before the end of the process
+  //----------------------------------------------------------------------------
+  void DefaultEnv::StopAtExit()
+  {
+    gStoppedAtExit = true;
+    PostMaster *postMaster = AtomicGet( sPostMaster );
+    if( postMaster )
+      postMaster->Stop();
+  }
+
+  //----------------------------------------------------------------------------
+  // Check whether the threads of the client stopped at exit
+  //----------------------------------------------------------------------------
+  bool DefaultEnv::IsStoppedAtExit()
+  {
+    return gStoppedAtExit.load( std::memory_order_relaxed );
   }
 
   //----------------------------------------------------------------------------
@@ -577,9 +642,13 @@ namespace XrdCl
   //----------------------------------------------------------------------------
   Monitor *DefaultEnv::GetMonitor()
   {
-    if( unlikely( !sMonitorInitialized ) )
+    //--------------------------------------------------------------------------
+    // The first check runs without the lock, thus it reads the flag and the
+    // monitor atomically
+    //--------------------------------------------------------------------------
+    if( unlikely( !__atomic_load_n( &sMonitorInitialized, __ATOMIC_ACQUIRE ) ) )
     {
-      XrdSysMutexHelper scopedLock( sInitMutex );
+      XrdSysMutexHelper scopedLock( InitMutex() );
       if( !sMonitorInitialized )
       {
         //----------------------------------------------------------------------
@@ -587,7 +656,7 @@ namespace XrdCl
         //----------------------------------------------------------------------
         Env *env = GetEnv();
         Log *log = GetLog();
-        sMonitorInitialized = true;
+        __atomic_store_n( &sMonitorInitialized, true, __ATOMIC_RELEASE );
         std::string monitorLib = DefaultClientMonitor;
         env->GetString( "ClientMonitor", monitorLib );
         if( monitorLib.empty() )
@@ -628,9 +697,9 @@ namespace XrdCl
         // Instantiating the monitor object
         //----------------------------------------------------------------------
         const char *param = monitorParam.empty() ? 0 : monitorParam.c_str();
-        sMonitor = (*loader)( XrdSysUtils::ExecName(), param );
+        Monitor *monitor = (*loader)( XrdSysUtils::ExecName(), param );
 
-        if( !sMonitor )
+        if( !monitor )
         {
           log->Error( UtilityMsg, "Unable to initialize user monitoring: %s",
                       errBuffer );
@@ -639,12 +708,13 @@ namespace XrdCl
           delete sMonitorLibHandle; sMonitorLibHandle = 0;
           return 0;
         }
+        __atomic_store_n( &sMonitor, monitor, __ATOMIC_RELEASE );
         log->Debug( UtilityMsg, "Successfully initialized monitoring from: %s",
                     monitorLib.c_str() );
         delete [] errBuffer;
       }
     }
-    return sMonitor;
+    return __atomic_load_n( &sMonitor, __ATOMIC_ACQUIRE );
   }
 
   //----------------------------------------------------------------------------
@@ -654,7 +724,7 @@ namespace XrdCl
   {
     if( unlikely( !sCheckSumManager ) )
     {
-      XrdSysMutexHelper scopedLock( sInitMutex );
+      XrdSysMutexHelper scopedLock( InitMutex() );
       if( !sCheckSumManager )
         sCheckSumManager = new CheckSumManager();
     }
@@ -668,7 +738,7 @@ namespace XrdCl
   {
     if( unlikely( !sTransportManager ) )
     {
-      XrdSysMutexHelper scopedLock( sInitMutex );
+      XrdSysMutexHelper scopedLock( InitMutex() );
       if( !sTransportManager )
         sTransportManager = new TransportManager();
     }
@@ -696,6 +766,7 @@ namespace XrdCl
   //----------------------------------------------------------------------------
   void DefaultEnv::Initialize()
   {
+    InitMutex(); // see InitMutex()
     sLog           = new Log();
     SetUpLog();
 

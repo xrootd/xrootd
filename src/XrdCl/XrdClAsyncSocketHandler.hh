@@ -32,6 +32,8 @@
 #include "XrdCl/XrdClAsyncHSWriter.hh"
 #include "XrdOuc/XrdOucCompiler.hh"
 
+#include <atomic>
+
 namespace XrdCl
 {
   class Stream;
@@ -58,7 +60,7 @@ namespace XrdCl
                             other.pChannelData, other.pSubStreamNum,
                             other.pStream )
       {
-        pLastActivity = other.pLastActivity;
+        pLastActivity = other.pLastActivity.load();
       }
 
       //------------------------------------------------------------------------
@@ -295,7 +297,9 @@ namespace XrdCl
       time_t                         pTimeoutResolution;
       time_t                         pConnectionStarted;
       time_t                         pConnectionTimeout;
-      time_t                         pLastActivity;
+      // atomic: the poller thread of a read event writes it, and the one of
+      // a timeout reads it
+      std::atomic<time_t>            pLastActivity;
       time_t                         pHSWaitStarted;
       time_t                         pHSWaitSeconds;
       URL                            pUrl;
