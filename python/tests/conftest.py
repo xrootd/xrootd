@@ -9,6 +9,17 @@ from pathlib import Path
 
 import pytest
 
+# Before its first login, the client finds the name of this host with a
+# reverse lookup of each address of this host. On macOS, a framework build of
+# Python runs as the app org.python.python, and an app needs the permission of
+# the user for the local network. Without it, macOS holds each reverse lookup
+# for 35 s, also for an address in /etc/hosts, thus a login takes about 105 s.
+# A GitHub runner has no user to give the permission. The client uses the
+# value of XRDNET_IDENTITY as the name of this host and does no lookup. The
+# programs which the tests start get it from this environment.
+
+os.environ.setdefault('XRDNET_IDENTITY', '127.0.0.1')
+
 # pytest already puts this directory at the front of sys.path before importing
 # conftest.py, but be explicit so the import below keeps working if the tests
 # are ever run with --import-mode=importlib.
@@ -33,28 +44,46 @@ TIMEOUT = 30
 # the pipe closing tells it that pytest exited, however that happened. A
 # byte arriving first means the teardown ran and there is nothing to do;
 # end of file without one means the server is orphaned, and the watchdog
-# kills it and removes its directory.
+# kills it and removes its directory. The watchdog runs in its own session:
+# a signal to the process group of pytest, for example a SIGTERM or SIGKILL
+# when a job is cancelled, would otherwise also end the watchdog, and the
+# directory would stay under /tmp.
 
 WATCHDOG = """
-import os, shutil, signal, sys, time
+import os, shutil, signal, subprocess, sys, time
 
-pid, basedir = int(sys.argv[1]), sys.argv[2]
+pid, basedir, command = int(sys.argv[1]), sys.argv[2], sys.argv[3:]
+
+# The server is not a child of the watchdog. After the end of the server, its
+# PID can belong to another process, thus compare the command line first. The
+# command line of a process which ended and was not reaped yet is empty.
+
+def is_server():
+    try:
+        with open('/proc/%d/cmdline' % pid, 'rb') as f:
+            return f.read().split(b'\\0')[:-1] == [os.fsencode(a) for a in command]
+    except OSError:
+        if os.path.isdir('/proc/self'):
+            return False
+    try:
+        ps = subprocess.run(['ps', '-ww', '-o', 'command=', '-p', str(pid)],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    except OSError:
+        return False
+    return ps.stdout.decode(errors='replace').strip() == ' '.join(command)
 
 if sys.stdin.buffer.read(1):
     sys.exit(0)
 
-try:
-    os.kill(pid, signal.SIGKILL)
-except OSError:
-    pass
+if is_server():
+    try:
+        os.kill(pid, signal.SIGKILL)
+    except OSError:
+        pass
 
 deadline = time.monotonic() + 10
 
-while time.monotonic() < deadline:
-    try:
-        os.kill(pid, 0)
-    except OSError:
-        break
+while time.monotonic() < deadline and is_server():
     time.sleep(0.1)
 
 shutil.rmtree(basedir, ignore_errors=True)
@@ -134,8 +163,9 @@ def xrootd_server(request):
 
     try:
         watchdog = subprocess.Popen([sys.executable, '-c', WATCHDOG,
-                                     str(server.pid), str(basedir)],
-                                    stdin=subprocess.PIPE)
+                                     str(server.pid), str(basedir)] + command,
+                                    stdin=subprocess.PIPE,
+                                    start_new_session=True)
     except Exception:
         server.kill()
         server.wait()
