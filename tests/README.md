@@ -511,7 +511,9 @@ on macOS, and in containers.
 - Keep the shell code compatible with POSIX sh or bash 3.2 (version on macOS).
   Do not use associative arrays or `${x^^}`.
 - For a time limit in BATS, set `BATS_TEST_TIMEOUT` at file level. Do not use
-  GNU `timeout`, which macOS does not have.
+  GNU `timeout`, which macOS does not have. The timer of BATS is a background
+  job of the test shell, thus a `wait` without arguments waits until the time
+  limit. Give `wait` the PIDs of the jobs of the test.
 - For the name of the host, use `hostname -f 2>/dev/null || uname -n`. Some
   container images, such as Fedora, have no `hostname` program, and
   `uname -n` gives no domain. Skip the test when the name does not resolve.
