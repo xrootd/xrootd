@@ -23,9 +23,25 @@
 #-------------------------------------------------------------------------------
 from __future__ import absolute_import, division, print_function
 
+import weakref
+
 from pyxrootd import client
 from XRootD.client.responses import XRootDStatus, StatInfo, VectorReadInfo
 from XRootD.client.utils import CallbackWrapper
+
+# All File objects which exist, so that the exit handler in finalize.py can
+# close the open files. The references are weak, so that this dictionary does
+# not keep a File object alive. The key is the identity of the object: a
+# WeakSet would call the __hash__ of a subclass, which can be None.
+
+_files = weakref.WeakValueDictionary()
+
+def _register(reconstruct, *args):
+  """Make an object with a reconstructor of the copy protocol, and register
+  it in _files."""
+  obj = reconstruct(*args)
+  _files[id(obj)] = obj
+  return obj
 
 class File(object):
   """Interact with an ``xrootd`` server to perform file-based operations such
@@ -33,6 +49,16 @@ class File(object):
 
   def __init__(self):
     self.__file = client.File()
+    _files[id(self)] = self
+
+  def __reduce_ex__(self, protocol):
+    # copy.copy() makes a copy with the reconstructor of this reduction and
+    # does not call __init__. The copy shares the open file. Register the
+    # copy, so that the exit handler closes the file also when only the copy
+    # is left. The default reduction keeps the arguments of __new__ and the
+    # slots of a subclass.
+    rv = super(File, self).__reduce_ex__(protocol)
+    return (_register, (rv[0],) + tuple(rv[1])) + tuple(rv[2:])
 
   def __enter__(self):
     return self

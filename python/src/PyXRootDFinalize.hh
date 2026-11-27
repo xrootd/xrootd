@@ -41,7 +41,15 @@ namespace PyXRootD
   PyObject* __XrdCl_Stop_Threads( PyObject *self, PyObject* )
   {
     Py_BEGIN_ALLOW_THREADS
+#ifdef XRDCL_HAS_STOP_AT_EXIT
+    //--------------------------------------------------------------------------
+    // Later requests then fail at once, instead of waiting forever for their
+    // response, and a program which did no request starts no threads here
+    //--------------------------------------------------------------------------
+    XrdCl::DefaultEnv::StopAtExit();
+#else
     XrdCl::DefaultEnv::GetPostMaster()->Stop();
+#endif
     Py_END_ALLOW_THREADS
     Py_RETURN_NONE;
   }
