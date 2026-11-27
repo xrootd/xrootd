@@ -15,13 +15,11 @@ EnvironmentFile=-/etc/sysconfig/xrootd
 EnvironmentFile=-/etc/xrootd/environment
 EnvironmentFile=-/etc/xrootd/%i/environment
 ExecStart=/usr/bin/frm_purged -k fifo \
-	-a /run/xrootd -w /run/xrootd \
 	-c /etc/xrootd/xrootd-%i.cfg  \
-	-l /var/log/xrootd/frm_purged.log \
-	-s /run/xrootd/%i/frm_purged.pid -n %i
+	-l /var/log/xrootd/frm_purged.log -n %i
+WorkingDirectory=/run/xrootd
 KillMode=control-group
 LimitNOFILE=524288
-PIDFile=/run/xrootd/%i/xrootd.pid
 Restart=on-abnormal
 RestartSec=10
 CacheDirectory=xrootd
