@@ -41,6 +41,19 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+//------------------------------------------------------------------------------
+// ThreadSanitizer does not know the threads which glibc starts for POSIX AIO,
+// and crashes in them. Thus, with ThreadSanitizer, read, write and sync the
+// file with the synchronous calls, as on macOS.
+//------------------------------------------------------------------------------
+#if defined(__APPLE__) || defined(__SANITIZE_THREAD__)
+#define XRDCL_LOCAL_SYNC_IO
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+#define XRDCL_LOCAL_SYNC_IO
+#endif
+#endif
+
 namespace
 {
 
@@ -316,7 +329,7 @@ namespace XrdCl
   XRootDStatus LocalFileHandler::Read( uint64_t offset, uint32_t size,
       void* buffer, ResponseHandler* handler, time_t timeout )
   {
-#if defined(__APPLE__)
+#ifdef XRDCL_LOCAL_SYNC_IO
     Log *log = DefaultEnv::GetLog();
     int read = 0;
     if( ( read = pread( fd, buffer, size, offset ) ) == -1 )
@@ -393,7 +406,7 @@ namespace XrdCl
   XRootDStatus LocalFileHandler::Write( uint64_t offset, uint32_t size,
       const void* buffer, ResponseHandler* handler, time_t timeout )
   {
-#if defined(__APPLE__)
+#ifdef XRDCL_LOCAL_SYNC_IO
     const char *buff = reinterpret_cast<const char*>( buffer );
     size_t bytesWritten = 0;
     while( bytesWritten < size )
@@ -434,7 +447,7 @@ namespace XrdCl
   XRootDStatus LocalFileHandler::Sync( ResponseHandler* handler,
       time_t timeout )
   {
-#if defined(__APPLE__)
+#ifdef XRDCL_LOCAL_SYNC_IO
     if( fsync( fd ) )
     {
       Log *log = DefaultEnv::GetLog();
