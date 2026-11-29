@@ -482,7 +482,10 @@ const char     *getTID() {return wrapDF.getTID();}
 //!        The ref to this object is stored here and is accessible.
 //-----------------------------------------------------------------------------
 
-                XrdOssWrapDF(XrdOssDF &df2Wrap) : wrapDF(df2Wrap) {}
+                // The base gets the type, as XrdOssDF::DFType() is not virtual.
+                XrdOssWrapDF(XrdOssDF &df2Wrap)
+                            : XrdOssDF(df2Wrap.getTID(), df2Wrap.DFType()),
+                              wrapDF(df2Wrap) {}
 
 virtual        ~XrdOssWrapDF() {}
 
