@@ -118,8 +118,14 @@ char *XrdOucString::bufalloc(int nsz)
 
    // Resize, if different from what we have
    if (sz != siz) {
-      if ((nstr = (char *)realloc(str, sz)))
+      if ((nstr = (char *)realloc(str, sz))) {
          siz = sz;
+         // Keep a null-terminated string: realloc() does not initialize the
+         // new bytes, and a smaller buffer truncates the string
+         if (len > siz-1)
+            len = siz-1;
+         nstr[len] = 0;
+      }
    } else
       // Do nothing
       nstr = str;
