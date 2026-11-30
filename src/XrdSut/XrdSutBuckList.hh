@@ -66,6 +66,7 @@ private:
    XrdSutBuckListNode *end;
    XrdSutBuckListNode *previous;
    int                 size;
+   bool                nextIsBegin; // Next() gives the first bucket
 
    XrdSutBuckListNode *Find(XrdSutBucket *b);
 
@@ -75,7 +76,7 @@ public:
 
    // Access information
    int                 Size() const { return size; }
-   XrdSutBucket       *End() const { return end->Buck(); }
+   XrdSutBucket       *End() const { return end ? end->Buck() : 0; }
 
    // Modifiers
    void                PutInFront(XrdSutBucket *b);
