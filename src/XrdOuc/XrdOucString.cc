@@ -736,8 +736,8 @@ int XrdOucString::replace(const char *s1, const char *s2, int from, int to)
    // 'to' (inclusive).
    // Return signed size of length modification (in bytes)
 
-   // We must have something to replace
-   if (!str || len <= 0 || !s1 || !s2)
+   // We must have something to replace. A null s2 erases s1.
+   if (!str || len <= 0 || !s1)
       return 0;
    
    // The string to replace must be defined and not empty
