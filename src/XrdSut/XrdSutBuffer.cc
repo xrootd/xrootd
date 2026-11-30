@@ -285,8 +285,9 @@ void XrdSutBuffer::Message(const char *prepose)
                std::cerr << premsg << std::endl;
                pripre = 0;
             }
-            XrdOucString msg(bp->buffer,bp->size);
-            std::cerr << msg << std::endl;
+            // The message is not always null-terminated
+            std::cerr << std::string(bp->buffer,
+                                     strnlen(bp->buffer,bp->size)) << std::endl;
          }
       }
       // Get next
