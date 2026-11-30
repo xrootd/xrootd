@@ -29,6 +29,7 @@
 #include <cstdio>
 #include <cstring>
 #include <climits>
+#include <string>
 
 #include "XrdOuc/XrdOucString.hh"
 
@@ -524,7 +525,8 @@ void XrdOucString::assign(const char *s, int j, int k)
          str = bufalloc(nlen+1);
       if (str) {
          if (nlen > 0) {
-            strncpy(str,s+j,nlen);
+            // s can be inside the local string
+            memmove(str,s+j,nlen);
             str[nlen] = 0;
             len = nlen;
          } else {
@@ -634,6 +636,14 @@ void XrdOucString::insert(const char *s, int start, int ls)
    // Check start
    int at = start;
    at = (at < 0 || at > len) ? len : at; 
+
+   // If s is inside the local string, insert a copy: the allocation can
+   // move the local string
+   if (s && str && s >= str && s < str + siz) {
+      std::string copy(s, (ls > 0) ? (size_t)ls : strlen(s));
+      insert(copy.c_str(), at, (int)copy.size());
+      return;
+   }
 
    if (s) {
       int lstr = (ls > 0) ? ls : strlen(s);
