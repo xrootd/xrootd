@@ -4982,6 +4982,16 @@ int XrdSecProtocolgsi::ParseCrypto(String clist)
          } else {
             otherHasPad = false;
          }
+         // A server uses only the modules of its configuration: the list
+         // comes from the client
+         if (srvMode) {
+            int i = 0;
+            while (i < ncrypt && hs->CryptoMod != cryptName[i]) i++;
+            if (i >= ncrypt) {
+               DEBUG("module not in the configuration: skip");
+               continue;
+            }
+         }
          // Load the crypto factory
          if ((sessionCF = 
               XrdCryptoFactory::GetCryptoFactory(hs->CryptoMod.c_str()))) {

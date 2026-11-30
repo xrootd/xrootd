@@ -1990,6 +1990,16 @@ int XrdSecProtocolpwd::ParseCrypto(XrdSutBuffer *buf)
       while ((from = clist.tokenize(hs->CryptoMod, from, '|')) != -1) {
          // Check this module
          if (hs->CryptoMod.length()) {
+            // A server uses only the modules of its configuration: the list
+            // comes from the client
+            if (srvMode) {
+               int i = 0;
+               while (i < ncrypt && hs->CryptoMod != cryptName[i]) i++;
+               if (i >= ncrypt) {
+                  DEBUG("module not in the configuration: skip");
+                  continue;
+               }
+            }
             // Load the crypto factory
             if ((hs->CF = XrdCryptoFactory::GetCryptoFactory(hs->CryptoMod.c_str()))) {
                int fid = hs->CF->ID();
