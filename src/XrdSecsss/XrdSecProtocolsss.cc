@@ -134,6 +134,7 @@ XrdSecsssRR_DataHdr *P;
 
 XrdCryptoLite *XrdSecProtocolsss::CryptObj   = 0;
 XrdSecsssKT   *XrdSecProtocolsss::ktObject   = 0;
+XrdSecsssKT   *XrdSecProtocolsss::srvKT      = 0;
 XrdSecsssID   *XrdSecProtocolsss::idMap      = 0;
 char          *XrdSecProtocolsss::aProts     = 0;
 XrdSecsssEnt  *XrdSecProtocolsss::staticID   = 0;
@@ -449,7 +450,7 @@ void XrdSecProtocolsss::Delete()
      if (urName)              free(urName); // Same pointer as Entity.host
      if (idBuff)              free(idBuff);
      if (Crypto && Crypto != CryptObj) delete Crypto;
-     if (keyTab && keyTab != ktObject) delete keyTab;
+     if (keyTab && ownKT)     delete keyTab;
 
      delete this;
 }
@@ -781,6 +782,7 @@ int XrdSecProtocolsss::Init_Client(XrdOucErrInfo *erp, const char *pP)
                                  "Unable to create keytab object.");
             if (erp->getErrInfo()) {delete ktP; return 0;}
             if (!ktObject) ktObject = ktP;
+               else ownKT = true;
             keyTab = ktP;
             CLDBG("Client keytab='" <<pP <<"'");
            } else keyTab = ktObject;
@@ -801,9 +803,11 @@ int XrdSecProtocolsss::Init_Client(XrdOucErrInfo *erp, const char *pP)
 int XrdSecProtocolsss::Init_Server(XrdOucErrInfo *erp, const char *pP)
 {
 
-// This is a trivial init
+// This is a trivial init. The key table of the server is not the default key
+// table of the clients, which Load_Client() can replace later: a server can
+// also be a client, for example a proxy.
 //
-   keyTab = ktObject;
+   keyTab = srvKT;
    Crypto = CryptObj;
    return 1;
 }
@@ -1024,14 +1028,16 @@ char *XrdSecProtocolsss::Load_Server(XrdOucErrInfo *erp, const char *parms)
 //
    deltaTime = lifeTime;
 
-// Create a keytab object (only one for the server)
+// Create a keytab object (only one for the server). The clients of this
+// process use it too, unless Load_Client() finds a keytab of their own.
 //
-   if (!(ktObject = new XrdSecsssKT(erp, ktServer, XrdSecsssKT::isServer,
-                                         rfrTime)))
+   if (!(srvKT = new XrdSecsssKT(erp, ktServer, XrdSecsssKT::isServer,
+                                      rfrTime)))
       {Fatal(erp, "Load_Server", ENOMEM, "Unable to create keytab object.");
        return (char *)0;
       }
    if (erp->getErrInfo()) return (char *)0;
+   if (!ktObject) ktObject = srvKT;
    ktFixed = true;
    CLDBG("Server keytab='" <<ktServer <<"'");
 
