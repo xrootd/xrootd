@@ -1283,14 +1283,15 @@ bool XrdOucString::isdigit(int from, int to)
    // Make sure inputs make sense
    if (len <= 0) return 0;
 
-   // Adjust range
+   // Adjust range: inside the string
    if (from < 0 || from > (len-1)) from = 0;
-   if (to < from) to = len - 1;
+   if (to < from || to > (len-1)) to = len - 1;
 
    char *c = str + from;
 
-   // Skip initial '-'
+   // Skip initial '-', which must have digits after it
    if (*c == '-') c++;
+   if (c > str + to) return 0;
 
    while (c <= str + to) {
       if (*c < 48 || *c > 57) return 0;
@@ -1309,9 +1310,9 @@ long XrdOucString::atoi(int from, int to)
 
    if (!isdigit(from, to)) return LONG_MAX;
 
-   // Adjust range
+   // Adjust range, as in isdigit()
    if (from < 0 || from > (len-1)) from = 0;
-   if (to < from) to = len - 1;
+   if (to < from || to > (len-1)) to = len - 1;
 
    // Save end char
    char e = str[to+1];
