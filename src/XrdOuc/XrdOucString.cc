@@ -1127,8 +1127,9 @@ int XrdOucString::operator==(const char *s)
 {
    // Compare string at s to local string: return 1 if matches, 0 if not
 
+   // An empty string can have no buffer
    if (s && (strlen(s) == (unsigned int)len))
-      if (!strncmp(str,s,len))
+      if (len == 0 || !strncmp(str,s,len))
          return 1;
    return 0;
 }
@@ -1138,8 +1139,9 @@ int XrdOucString::operator==(const XrdOucString s)
 {
    // Compare string s to local string: return 1 if matches, 0 if not
 
+   // An empty string can have no buffer
    if (s.length() == len)
-      if (!strncmp(str,s.c_str(),len))
+      if (len == 0 || !strncmp(str,s.c_str(),len))
          return 1;
    return 0;
 }
