@@ -6,7 +6,9 @@ add_unit_tests(
     XrdSutBuffer.cc
     XrdSutCache.cc
     XrdSutCacheEntry.cc
+    XrdSutPFCache.cc
     XrdSutPFEntry.cc
+    XrdSutPFile.cc
     XrdSutRndm.cc
   LIBRARIES
     XrdUtils
