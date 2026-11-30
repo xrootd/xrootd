@@ -100,18 +100,19 @@ int XrdSutPFCache::Init(int capacity, bool lock)
       utime = (kXR_int32)time(0);
       
       // Init hash table
-      if (Rehash(0, 0) != 0) {
+      if (Rehash(1, 0) != 0) {
          DEBUG("problems initialising hash table");
       }
+
+      // Flag as initialized
+      isinit = 1;
+
       // UnLock
       if (lock) rwlock.UnLock();
       return 0;
 
    } else
       DEBUG("could not allocate cache - out-of-resources ");
-
-   // Flag has initialized
-   isinit = 1;
 
    // UnLock
    if (lock) rwlock.UnLock();
@@ -175,7 +176,7 @@ XrdSutPFEntry *XrdSutPFCache::Get(const char *ID, bool *wild)
 
    // Look in the hash first
    kXR_int32 *ie = hashtable.Find(ID);
-   if (ie && *ie >= 0 && *ie < cachesz) {
+   if (ie && *ie >= 0 && *ie <= cachemx && cachent[*ie]) {
       // Return the associated entry
       return cachent[*ie];
    }
@@ -204,11 +205,11 @@ XrdSutPFEntry *XrdSutPFCache::Get(const char *ID, bool *wild)
 }
 
 //__________________________________________________________________
-XrdSutPFEntry *XrdSutPFCache::Add(XrdSutPFCacheRef &urRef, const char *ID, bool force)
+XrdSutPFEntry *XrdSutPFCache::Add(XrdSutPFCacheRef &urRef, const char *ID, bool)
 {
    // Add an entry with ID in cache
    // Cache buffer is re-allocated with double size, if needed
-   // Hash is updated
+   // Hash is updated (always: the last argument is not used)
    EPNAME("Cache::Add");
 
    //
@@ -226,6 +227,13 @@ XrdSutPFEntry *XrdSutPFCache::Add(XrdSutPFCacheRef &urRef, const char *ID, bool 
 
    // Lock for writing
    XrdSysRWLockHelper isg(rwlock, 0);
+
+   //
+   // Allocate the cache, if not yet done
+   if (!isinit && Init(-1, 0) != 0) {
+      DEBUG("could not allocate the cache");
+      return (XrdSutPFEntry *)0 ;
+   }
 
    //
    // Make sure there enough space for a new entry
@@ -252,16 +260,13 @@ XrdSutPFEntry *XrdSutPFCache::Add(XrdSutPFCacheRef &urRef, const char *ID, bool 
       cachemx = nmx - 1;
       //
       // Reset new entries
-      for (i = cachemx + 1; i <= cachemx; i++) {
+      for (i = cachemx + 1; i < cachesz; i++) {
          newcache[i] = 0;
       }
       //
       // Cleanup and reassign
       delete[] cachent;
       cachent = newcache;
-      //
-      // Force rehash in this case
-      force = 1;
    }
    //
    // The next free
@@ -279,8 +284,9 @@ XrdSutPFEntry *XrdSutPFCache::Add(XrdSutPFCacheRef &urRef, const char *ID, bool 
    // Update time stamp
    utime = (kXR_int32)time(0);
 
-   // Rebuild hash table
-   if (Rehash(force, 0) != 0) {
+   // Rebuild hash table: the time stamps have a resolution of one second,
+   // thus they cannot tell whether the table has the new entry
+   if (Rehash(1, 0) != 0) {
       DEBUG("problems re-hashing");
       return (XrdSutPFEntry *)0 ;
    }
@@ -318,20 +324,16 @@ bool XrdSutPFCache::Remove(const char *ID, int opt)
       int pos = -1;
       // Look in the hash first
       kXR_int32 *ie = hashtable.Find(ID);
-      if (*ie >= 0 && *ie < cachesz) {
+      if (ie && *ie >= 0 && *ie <= cachemx) {
          // Return the associated entry
          pos = *ie;
       }
-      
+
       //
       // Check if pos makes sense
-      if (cachent[pos] && !strcmp(cachent[pos]->name,ID)) {
+      if (pos > -1 && cachent[pos] && !strcmp(cachent[pos]->name,ID)) {
          if (!Delete(cachent[pos])) DEBUG("Delete deferred for " <<ID);
          cachent[pos] = 0;
-         // We are done, if not the one at highest index
-         if (pos < cachemx)
-            return 1;
-         // We update the highest index
          found = 1;
       }
    } else {
@@ -349,11 +351,15 @@ bool XrdSutPFCache::Remove(const char *ID, int opt)
    }
 
    if (found) {
+      // Update the highest index
+      while (cachemx > -1 && !cachent[cachemx])
+         cachemx--;
+
       // Update time stamp
       utime = (kXR_int32)time(0);
-      
+
       // Rebuild hash table
-      if (Rehash(0, 0) != 0) {
+      if (Rehash(1, 0) != 0) {
          DEBUG("problems re-hashing");
          return 0 ;
       }
@@ -440,6 +446,13 @@ int XrdSutPFCache::Trim(int lifet)
       }
    }
 
+   // Rebuild hash table, so that it has no removed entry
+   if (nrm > 0) {
+      utime = (kXR_int32)time(0);
+      if (Rehash(1, 0) != 0)
+         DEBUG("problems re-hashing");
+   }
+
    // We are done
    return nrm;
 }
@@ -464,6 +477,8 @@ int XrdSutPFCache::Reset(int newsz, bool lock)
          cachent[i] = 0;
       }
    }
+   cachemx = -1;
+   utime = (kXR_int32)time(0);
 
    int rc = 0;
    // Reallocate, if requested
@@ -474,6 +489,9 @@ int XrdSutPFCache::Reset(int newsz, bool lock)
       cachemx = -1;
       isinit = 0;
       rc = Init(newsz, 0);
+   } else {
+      // Rebuild hash table, so that it has no removed entry
+      Rehash(1, 0);
    }
 
    // Unlock
@@ -573,7 +591,9 @@ int XrdSutPFCache::Load(const char *pfn)
       DEBUG("PFEntry file is empty - default init and return");
       // Save file name
       pfile = pfn;
+      Reset(-1, 0);
       Init(-1, 0);
+      utime = (kXR_int32)time(0);
       return 0;
    }
 
@@ -789,10 +809,9 @@ int XrdSutPFCache::Refresh()
       return 0;
    }
 
-   // Lock for writing
-   XrdSysRWLockHelper isg(rwlock, 0);
-
-   if (Load(pfile.c_str()) != 0) {
+   // Load() locks for writing, and it sets the name of the file
+   XrdOucString pfn(pfile);
+   if (Load(pfn.c_str()) != 0) {
       DEBUG("problems loading passwd information from file: "<<pfile);
       return -1;
    }
