@@ -26,6 +26,7 @@
 /* specific prior written permission of the institution or contributor.       */
 /******************************************************************************/
 
+#include <climits>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -123,14 +124,13 @@ const char *XrdSutBuckStr(int kbck)
    // Return bucket string
    static const char *ukn = "Unknown";
 
-   kbck = (kbck < 0) ? 0 : kbck;
-   kbck = (kbck > kXRS_reserved) ? 0 : kbck;
-   kbck = (kbck >= kXRS_cryptomod) ?  (kbck - kXRS_cryptomod + 2) : kbck;
-
-   if (kbck < 0 || kbck > (kXRS_reserved - kXRS_cryptomod + 2))
-      return ukn;  
-   else
-      return gXRSBucketTypes[kbck];  
+   // The names of the types kXRS_none, kXRS_inactive, and kXRS_cryptomod
+   // to kXRS_reserved follow each other in the array
+   if (kbck == kXRS_none || kbck == kXRS_inactive)
+      return gXRSBucketTypes[kbck];
+   if (kbck >= kXRS_cryptomod && kbck <= kXRS_reserved)
+      return gXRSBucketTypes[kbck - kXRS_cryptomod + 2];
+   return ukn;
 }
 
 /******************************************************************************/
@@ -283,14 +283,16 @@ int XrdSutFromHex(const char *in, char *out, int &lout)
    }
 
    int lin = strlen(in);
+   if (strspn(in, "0123456789abcdefABCDEF") != (size_t)lin) {
+      errno = EINVAL;
+      return -1;
+   }
    char st[3] = {0};
    int i = 0, k = 0;
    for ( ; i<lin; i += 2) {
       st[0] = in[i];
       st[1] = ((i+1) < lin) ? in[i+1] : 0;
-      unsigned int c;
-      sscanf(st,"%x",&c);
-      out[k++] = (char)(0x000000FF & c);
+      out[k++] = (char)strtoul(st, 0, 16);
    }
 
    lout = k;
@@ -389,7 +391,8 @@ int XrdSutExpand(XrdOucString &path)
          if (!pw) {
             DEBUG("cannot pwnam information for local user "<<
                  ((unam.length() > 0) ? unam : XrdOucString("")));
-            return -errno;
+            // An unknown user is not an error of getpwnam_r()
+            return errno ? -errno : -ENOENT;
          }
          home = pw->pw_dir;
       } else
@@ -490,16 +493,21 @@ int XrdSutMkdir(const char *dir, unsigned int mode, const char *opt)
    //  mode specifies permissions
    //  opt == "-p" : make parent directories as needed
 
-   if (!dir) {
+   if (!dir || !dir[0]) {
       errno = EINVAL;
       return -1;
    }
 
-   if (!strncmp(opt,"-p",2)) {
+   if (opt && !strncmp(opt,"-p",2)) {
       //
       //  make also parent directories, if needed
       XrdOucString dd(dir);
-      XrdSutExpand(dd);
+      int rc = XrdSutExpand(dd);
+      // Without PWD, a relative path stays relative to the working directory
+      if (rc != 0 && (rc != -ENOENT || dir[0] == '~')) {
+         errno = -rc;
+         return -1;
+      }
       if (dd[dd.length()-1] != '/')
          dd.append('/');
       int lsl = dd.find('/',1);
@@ -546,10 +554,18 @@ int XrdSutParseTime(const char *tstr, int opt)
    // Return the corresponding number of seconds
    EPNAME("ParseTime");
 
+   // Add v times unit to the total, without overflow
+   auto add = [](long long &total, const char *v, long long unit) {
+      long long x = strtoll(v, 0, 10);
+      x = (x > INT_MAX) ? INT_MAX : ((x < -INT_MAX) ? -INT_MAX : x);
+      total += x * unit;
+      total = (total > INT_MAX) ? INT_MAX : ((total < INT_MIN) ? INT_MIN : total);
+   };
+
    XrdOucString ts = tstr;
    XrdOucString fr = "";
    int i = 0;
-   int tsec = 0;
+   long long tsec = 0;
    // Parse list
    if (ts.length()) {
       int ls = 0;
@@ -565,15 +581,15 @@ int XrdSutParseTime(const char *tstr, int opt)
                char u = fr[fr.length()-1];
                fr.erase(fr.length()-1);
                if (u == 'y') {
-                  tsec += atoi(fr.c_str())*31536000;
+                  add(tsec, fr.c_str(), 31536000);
                } else if (u == 'd') {
-                  tsec += atoi(fr.c_str())*86400;
+                  add(tsec, fr.c_str(), 86400);
                } else if (u == 'h') {
-                  tsec += atoi(fr.c_str())*3600;
+                  add(tsec, fr.c_str(), 3600);
                } else if (u == 'm') {
-                  tsec += atoi(fr.c_str())*60;
+                  add(tsec, fr.c_str(), 60);
                } else if (u == 's') {
-                  tsec += atoi(fr.c_str());
+                  add(tsec, fr.c_str(), 1);
                } else {
                   DEBUG("unknown unit: "<<u);
                }
@@ -582,11 +598,11 @@ int XrdSutParseTime(const char *tstr, int opt)
             }
          } else {
             if (i == 0) {
-               tsec += atoi(fr.c_str())*3600;
+               add(tsec, fr.c_str(), 3600);
             } else if (i == 1) {
-               tsec += atoi(fr.c_str())*60;
+               add(tsec, fr.c_str(), 60);
             } else if (i == 2) {
-               tsec += atoi(fr.c_str());
+               add(tsec, fr.c_str(), 1);
             }
          }
          i++;
@@ -595,7 +611,7 @@ int XrdSutParseTime(const char *tstr, int opt)
          ld = (ld == -1) ? ts.length() - 1 : ld;
       }
    }
-   return tsec;
+   return (int)tsec;
 }
 
 /******************************************************************************/
