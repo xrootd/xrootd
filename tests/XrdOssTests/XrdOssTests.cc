@@ -24,7 +24,10 @@ struct trig_s {
 // Used by the redirect tests in end-to-end/cluster/cluster.bats: an open for
 // read of cluster_redirfile1 redirects to a local file which does not exist,
 // and one of cluster_redirfile2 to the URL in XRDOSSTESTS_REDIRECT_URL. The
-// test sets that URL, as its servers use free ports.
+// test sets that URL, as its servers use free ports. An open of
+// tpc_redirfile redirects to the same URL, but only the open of the copy
+// program of a third-party copy, which has tpc.key in its CGI. Thus, the
+// client which starts the copy can open the source.
 constexpr const std::array<trig_s, 2> URLRedirTriggers = {{
     { "cluster_redirfile1",
       "file://localhost//tmp/cluster_redirfile1_local" },
@@ -62,6 +65,11 @@ class File final : public XrdOssWrapDF {
         } else if (leaf == "unreadable_file") {
             errorCode = EBADF;
             m_read_fail = true;
+        } else if (leaf == "tpc_redirfile" && env.Get("tpc.key")) {
+            if (const char *url = getenv("XRDOSSTESTS_REDIRECT_URL")) {
+                env.Put("FileURL", url);
+                return -EDESTADDRREQ;
+            }
         } else {
             if ((Oflag & O_ACCMODE) == O_RDONLY) {
               for(const auto &s: URLRedirTriggers) {

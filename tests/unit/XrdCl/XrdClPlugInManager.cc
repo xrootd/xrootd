@@ -170,3 +170,34 @@ TEST_F(PlugInManagerTest, SameDirectoryTwiceKeepsTheDefaultPlugIn)
 
   ASSERT_NE(manager.GetFactory("root://localhost:1094//file"), nullptr);
 }
+
+// In the restricted mode (XRD_RESTRICTEDMODE=1), the manager reads no plug-in
+// configs, so the factory stays empty also after the mode ends.
+TEST_F(PlugInManagerTest, RestrictedModeLoadsNoPlugIns)
+{
+  write_config("recorder.conf", "true");
+
+  ASSERT_TRUE(DefaultEnv::GetEnv()->PutInt("RestrictedMode", 1));
+  PlugInManager manager;
+  manager.ProcessEnvironmentSettings();
+  ASSERT_TRUE(DefaultEnv::GetEnv()->PutInt("RestrictedMode", 0));
+
+  ASSERT_EQ(manager.GetFactory("root://localhost:1094//file"), nullptr);
+}
+
+// xrdcp --server sets the restricted mode after the plug-ins load. Then the
+// manager gives no factory.
+TEST_F(PlugInManagerTest, RestrictedModeUsesNoLoadedPlugIn)
+{
+  write_config("recorder.conf", "true");
+
+  PlugInManager manager;
+  manager.ProcessEnvironmentSettings();
+  ASSERT_NE(manager.GetFactory("root://localhost:1094//file"), nullptr);
+
+  ASSERT_TRUE(DefaultEnv::GetEnv()->PutInt("RestrictedMode", 1));
+  auto *factory = manager.GetFactory("root://localhost:1094//file");
+  ASSERT_TRUE(DefaultEnv::GetEnv()->PutInt("RestrictedMode", 0));
+
+  ASSERT_EQ(factory, nullptr);
+}
