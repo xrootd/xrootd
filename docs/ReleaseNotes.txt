@@ -6,6 +6,92 @@ Release Notes
 =============
 
 -------------
+Version 6.2.2
+-------------
+
++ **New Features**
+  **[XrdCl]** Add a restricted mode (XRD_RESTRICTEDMODE, XRD_RESTRICTEDALLOWLOCAL)
+  **[XrdCl]** Advertise the client site at login (#3015)
+  **[XrdCp]** Use the restricted mode with --server
+  **[XrdOfs]** Run the TPC program in restricted mode, allow local sources with tpc.allow local
+  **[XrdPfc]** Report file opens that wait long for the initial scan (#3055)
+  **[XrdXrootd]** Add f-stream error records for failed opens, I/O errors and deferred closes (#3016)
+  **[XrdXrootd]** Add the client IP address to the login monitoring info (#3015)
+  **[XrdXrootd]** Forward the client site on the u-stream (#3015)
+
++ **Bugfixes**
+  **[Python]** Fix races at the shutdown of the bindings (#3040)
+  **[Python]** Set the macOS deployment target to the running OS version if unset
+  **[Sec]** Reject an incomplete auth message in the gsi, krb5, pwd and unix providers
+  **[Server]** Reset the token identity at each request
+  **[Server]** Simplify the logrotate rules for XRootD
+  **[Systemd]** Keep /run/xrootd while any instance runs (#3042)
+  **[XrdClHttp]** Avoid invalid reads when trimming whitespace (#3029)
+  **[XrdCl]** Accept an empty pgread response at an unaligned offset (#3035)
+  **[XrdCl]** Fix races at the shutdown of the client (#3040)
+  **[XrdCl]** Print stat and listing times in UTC again (#3052)
+  **[XrdCl]** Reject a pgread retry which returns a short page (#3035)
+  **[XrdCl]** Restore the target checks of xrdcp (#3052)
+  **[XrdCl]** Return one pgread checksum per page read (#3035)
+  **[XrdCl]** Use synchronous local I/O with ThreadSanitizer
+  **[XrdCl]** Use the options of kXR_open for kXR_refresh (#3034)
+  **[XrdCl]** Write only the rest after a short pwrite
+  **[XrdCms]** Do not forward a stage-only status to redirectors (#2985)
+  **[XrdCms]** Fix a race in the server selection with randomized affinity
+  **[XrdCms]** Send a supervisor suspend notice to its xrootd (#2985)
+  **[XrdCms]** Send the state that a redirector missed at login (#2985)
+  **[XrdCrypto,XrdTls]** Adapt to OpenSSL 4.1 (#3036)
+  **[XrdCrypto]** Check the name of a crypto factory
+  **[XrdCrypto]** Fix leaks in the GSI proxy helpers (#3036)
+  **[XrdHttpTpc]** Check the exports before a TPC open
+  **[XrdHttpTpc]** Do not use HTTP/1.1 pipelining, run one transfer for each stream (#3037)
+  **[XrdHttpTpc]** Retry an open that the manager stalls (#3049)
+  **[XrdHttpTpc]** Wait longer for a 100 Continue on push (#3049)
+  **[XrdHttp]** Close the connection after a Close response or a body of unknown size (#3037)
+  **[XrdHttp]** Keep the connection open after a 100 Continue (#3009)
+  **[XrdHttp]** Limit the size of a request header and the waits for a request body (#3037)
+  **[XrdHttp]** Process pipelined requests which are already in the buffer (#3037)
+  **[XrdHttp]** Read a PUT body as chunked only for a chunked body (#3037)
+  **[XrdHttp]** Reject a negative body length (#3037)
+  **[XrdHttp]** Send 501 for a method which is not supported (#3037)
+  **[XrdHttp]** Send Close on PUT errors after a 100 Continue (#3009)
+  **[XrdHttp]** Sign all the fields of a redirect token
+  **[XrdHttp]** Skip the body which a method does not read (#3037)
+  **[XrdOss]** Give XrdOssWrapDF the type of the object it wraps (#3058)
+  **[XrdOuc]** Fix bounds, overlap and termination errors in XrdOucString
+  **[XrdOuc]** Match the whole string in XrdOucString::matches()
+  **[XrdPfc]** Count a reissued prefetch block on the IO it is reissued on (#3026)
+  **[XrdPfc]** Fix the purge removing nothing above the high watermark (#3043)
+  **[XrdPfc]** Give back the RAM reservation when an allocation fails (#3026)
+  **[XrdPfc]** Initialize the block error report in IOFile::DetachFinalize() (#3026)
+  **[XrdPfc]** Serve the opens that wait for the initial scan after each directory (#3055)
+  **[XrdSecgsi,XrdSecpwd]** Use only the configured crypto modules
+  **[XrdSecgsi]** Accept only the expected handshake step
+  **[XrdSecgsi]** Take only the proxy options of a client
+  **[XrdSecsss]** Give the server its own keytab, also when it is an sss client (#3032)
+  **[XrdSut]** Check the bucket lengths of a received buffer
+  **[XrdSut]** Fix memory errors in buckets, buffers, cache entries and helper functions
+  **[XrdThrottle]** Authorize an open as OFS does, and count it for the token user
+  **[XrdThrottle]** Give the environment to the OFS that it loads
+  **[XrdTls]** Do not hang when the CA monitor stops (#3050)
+  **[XrdTls]** Limit client sigalgs for older TLS 1.3 clients (#3017)
+  **[XrdTls]** Reload CAs when the refresh deadline passed (#3050)
+  **[XrdTls]** Skip the CA store sort with OpenSSL 4.0 and later (#3021)
+  **[XrdXrootd]** Authenticate before the file requests
+  **[XrdXrootd]** Authorize a checksum by an external program
+  **[XrdXrootd]** Check the length of a checkpoint request
+  **[XrdXrootd]** Reject an auth request with no body
+
++ **Miscellaneous**
+  **[CI]** Keep the core dumps of tests and print the backtraces of crashes (#3041)
+  **[CMake]** Improve the coverage report configuration in test.cmake
+  **[DEB,RPM]** Add curl and diffutils to the build dependencies of the tests (#3031)
+  **[Docs]** Add conventions for new tests, update TESTING.md (#3022)
+  **[Tests]** Add a new BATS setup for end-to-end tests, and migrate the tests to it (#3031)
+  **[Tests]** Move the unit tests to tests/unit, and rename them (#3018, #3023)
+  **[XrdPfc]** Stop installing XrdPfcFile.hh, XrdPfcInfo.hh and XrdPfcStats.hh (#2997)
+
+-------------
 Version 6.2.1
 -------------
 
