@@ -24,10 +24,32 @@
 
 #include <pthread.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #include "TestSetup.hh"
 #include "IdentityPlugIn.hh"
 
+#include <atomic>
+#include <string>
+
 using namespace XrdClTests;
+
+namespace
+{
+  //----------------------------------------------------------------------------
+  // A path in the data directory which no earlier call gave, also in another
+  // process. A manager keeps the locations of the paths in a cache, which a
+  // late message from a data server can leave out of date. Then a mkdir of a
+  // path which an earlier test removed fails with EEXIST, and an rmdir with
+  // "No servers are available". These tests are not about the cache, and
+  // PlugInTest runs them a second time, thus each call uses a new path.
+  //----------------------------------------------------------------------------
+  std::string NewPath( const std::string &dataPath, const std::string &name )
+  {
+    static std::atomic<int> count{0};
+    return dataPath + "/" + name + "-" + std::to_string( getpid() ) + "-" +
+           std::to_string( ++count );
+  }
+}
 
 //------------------------------------------------------------------------------
 // Class declaration
@@ -319,8 +341,8 @@ void FileSystemTest::MkdirRmdirTest()
   URL url( address );
   EXPECT_TRUE( url.IsValid() );
 
-  std::string dirPath1 = dataPath + "/testdir";
-  std::string dirPath2 = dataPath + "/testdir/asdads";
+  std::string dirPath1 = NewPath( dataPath, "testdir" );
+  std::string dirPath2 = dirPath1 + "/asdads";
 
   FileSystem fs( url );
 
@@ -352,7 +374,7 @@ void FileSystemTest::ChmodTest()
   URL url( address );
   EXPECT_TRUE( url.IsValid() );
 
-  std::string dirPath = dataPath + "/testdir";
+  std::string dirPath = NewPath( dataPath, "testdir" );
 
   FileSystem fs( url );
 
