@@ -30,6 +30,7 @@
 #include <cstdio>
 #include <cstring>
 #include <cerrno>
+#include <string>
 #include <netinet/in.h>
 #include <sys/types.h>
 
@@ -51,26 +52,31 @@ XrdSutBuffer::XrdSutBuffer(const char *buf, kXR_int32 len)
    // If the buffer begins with "&P=", then only the protocol name and
    // options are extracted, assuming the format "&P=<protocol>,<options>".
    // Otherwise the format "<protocol><step><bucket_1>...<bucket_n>" is
-   // assumed 
+   // assumed
+   // The buffer comes from the peer: no byte outside of the first 'len'
+   // bytes is read. Parsing stops at the first inconsistent bucket.
    EPNAME("Buffer::XrdSutBuffer");
-
-   bool ok = 1;
 
    // Default initialization
    fOptions = "";
    fProtocol = "";
    fStep = 0;
 
+   if (!buf || len <= 0) {
+      PRINT("empty buffer - do nothing");
+      return;
+   }
+
    //
    // Check type of buffer
-   if (!strncmp(buf,"&P=",3)) {
+   if (len >= 3 && !strncmp(buf,"&P=",3)) {
       //
       // Initial buffer format
       // Extract protocol name and options
       int cur = 3;
       int k = 0;
-      while (buf[cur+k] && buf[cur+k] != ',' &&
-             k < XrdSecPROTOIDSIZE && (cur+k) < len) k++;
+      while ((cur+k) < len && k < XrdSecPROTOIDSIZE &&
+             buf[cur+k] && buf[cur+k] != ',') k++;
       if (!k) {
          PRINT("no protocol name - do nothing");
       } else {
@@ -87,104 +93,78 @@ XrdSutBuffer::XrdSutBuffer(const char *buf, kXR_int32 len)
             k = 0;
             while ((cur+k) < len && buf[cur+k])
                k++;
-            if (k) {
-               char *opts = new char[k+1];
-               if (opts) {
-                  strncpy(opts,buf+cur,k);
-                  opts[k] = 0;  // null-terminated
-                  fOptions = opts;
-                  delete[] opts;
-               }
-            }
-            cur += (k+1);
+            if (k)
+               fOptions.assign(std::string(buf+cur,k).c_str(),0);
          }
       }
+      return;
+   }
 
-   } else {
+   //
+   // Assume exchange info format
+   // The protocol name must be null-terminated inside the buffer
+   int k = 0;
+   while (k < XrdSecPROTOIDSIZE && k < len && buf[k]) k++;
+   if (!k || k == XrdSecPROTOIDSIZE || k == len) {
+      PRINT("no protocol name: do nothing");
+      return;
+   }
+   fProtocol = buf;
+   int cur = k+1;
+
+   //
+   // Step/Iteration number
+   const int lint = sizeof(kXR_int32);
+   if (len - cur < lint) {
+      PRINT("no step number: do nothing");
+      return;
+   }
+   kXR_int32 step;
+   memcpy(&step,&buf[cur],lint);
+   fStep = ntohl(step);
+   cur += lint;
+
+   //
+   // Now the buckets: type, length and content, until a type kXRS_none
+   kXR_int32 type;
+   kXR_int32 blen;
+   while (len - cur >= lint) {
+
       //
-      // Assume exchange info format
-      // Check integrity
-      int k = 0;
-      while ( k < XrdSecPROTOIDSIZE && k < len && buf[k]) { k++; }
-      if (!k || k == XrdSecPROTOIDSIZE) {
-         PRINT("no protocol name: do nothing");
-         ok = 0;
+      // Get type
+      memcpy(&type,&buf[cur],lint);
+      type = ntohl(type);
+      cur += lint;
+      TRACE(Dump,"type: " <<XrdSutBuckStr(type));
+
+      // We are over
+      if (type == kXRS_none)
+         break;
+
+      //
+      // Get length and test consistency
+      if (len - cur < lint) {
+         PRINT("truncated bucket: "<<XrdSutBuckStr(type));
+         break;
       }
-      int cur = k+1;
-      if (ok) {
-         //
-         // Extract protocol name
-         char proto[XrdSecPROTOIDSIZE];
-         strcpy(proto,buf);
-         fProtocol = proto;
-      
-         //
-         // Step/Iteration number
-         kXR_int32 step;
-         memcpy(&step,&buf[cur],sizeof(kXR_int32));
-         fStep = ntohl(step);
-         cur += sizeof(kXR_int32);
+      memcpy(&blen,&buf[cur],lint);
+      blen = ntohl(blen);
+      cur += lint;
+      TRACE(Dump,"blen: " <<blen <<", cur: " <<cur);
+      if (blen < 0 || blen > len - cur) {
+         PRINT("invalid length of bucket: "<<XrdSutBuckStr(type)
+               <<" (size: "<<blen<<", left: "<<(len - cur)<<")");
+         break;
       }
 
       //
-      // Total length of buckets (sizes+buffers) (excluded trailing 0)
-      int ltot = len - sizeof(kXR_int32);
-      TRACE(Dump,"ltot: " <<ltot);
-      
-      //
-      // Now the buckets
-      kXR_int32 type;
-      kXR_int32 blen;
-      XrdSutBucket *tmp = 0;
-      char *buck = 0;
-      while (ok) {
-      
-         //
-         // Get type 
-         memcpy(&type,&buf[cur],sizeof(kXR_int32));
-         type = ntohl(type);
-         TRACE(Dump,"type: " <<XrdSutBuckStr(type));
-      
-         if (type == kXRS_none) {
-            //
-            // We are over
-            ok = 0;
-         } else {
-            //
-            cur += sizeof(kXR_int32);
-            //
-            // Get length and test consistency
-            memcpy(&blen,&buf[cur],sizeof(kXR_int32));
-            blen = ntohl(blen);
-            TRACE(Dump,"blen: " <<blen);
-            //
-            cur += sizeof(kXR_int32);
-            TRACE(Dump,"cur: " <<cur);
-            if ((cur-1+blen) > ltot)
-               ok = 0;
-            else {
-               //
-               // Store only active buckets
-               if (type != kXRS_inactive){
-                  //
-                  // Normal active bucket: save it in the vector
-                  if ((buck = new char[blen])) {
-                     memcpy(buck,&buf[cur],blen);
-                     if ((tmp = new XrdSutBucket(buck,blen,type))) {
-                        fBuckets.PushBack(tmp);
-                     } else {
-                        PRINT("error creating bucket: "<<XrdSutBuckStr(type)
-                              <<" (size: "<<blen<<", !buck:"<<(!buck)<<")");
-                     }
-                  } else {
-                     PRINT("error allocating buffer for bucket: "
-                           <<XrdSutBuckStr(type)<<" (size:"<<blen<<")");
-                  }
-               }
-               cur += blen;
-            }
-         }
+      // Store only active buckets
+      if (type != kXRS_inactive) {
+         char *buck = new char[blen];
+         memcpy(buck,&buf[cur],blen);
+         fBuckets.PushBack(new XrdSutBucket(buck,blen,type));
       }
+      cur += blen;
    }
 }
 
