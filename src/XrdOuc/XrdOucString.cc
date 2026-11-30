@@ -84,7 +84,7 @@ int XrdOucString::adjust(int ls, int &j, int &k, int nmx)
    nlen = (nlen > 0) ? nlen : 0;
    // Check max, if required
    if (nmx > 0 && nmx < nlen) {
-      k = j + 1 + nmx;
+      k = j + nmx - 1;
       nlen = nmx;
    }
    // We are done   
