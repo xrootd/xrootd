@@ -34,6 +34,7 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <ctime>
+#include <string>
 
 #include "XrdSut/XrdSutAux.hh"
 #include "XrdSut/XrdSutPFEntry.hh"
@@ -95,12 +96,7 @@ XrdSutPFEntInd& XrdSutPFEntInd::operator=(const XrdSutPFEntInd ei)
 {
    // Assign index entry ei to local index entry.
 
-   name = 0;
-   if (ei.name) {
-      name = new char[strlen(ei.name)+1];
-      if (name)
-         strcpy(name,ei.name);
-   }
+   SetName(ei.name);
    nxtofs = ei.nxtofs;
    entofs = ei.entofs;
    entsiz = ei.entsiz;
@@ -170,7 +166,7 @@ void XrdSutPFHeader::Print() const
        "// \n"
        "//  File Header dump \n"
        "// \n"
-       "//  File ID:          %s \n"
+       "//  File ID:          %.*s \n"
        "//  version:          %d \n"
        "//  last changed on:  %s (%d sec) \n"
        "//  index changed on: %s (%d sec) \n"
@@ -180,7 +176,8 @@ void XrdSutPFHeader::Print() const
        "// \n"
        "//------------------------------------"
                 "------------------------------//\n",
-       fileID,version,sctime,ctime,sitime,itime,entries,jnksiz,indofs); 
+       kFileIDSize,fileID,version,sctime,ctime,sitime,itime,entries,jnksiz,
+       indofs);
 }
 
 //________________________________________________________________
@@ -206,15 +203,19 @@ XrdSutPFile::XrdSutPFile(const char *n, kXR_int32 openmode,
 //________________________________________________________________
 XrdSutPFile::XrdSutPFile(const XrdSutPFile &f)
 {
-   // Copy constructor
+   // Copy constructor: the copy has the same file, but it opens the file
+   // on its own
 
-   name = 0; 
-   if (f.name) { 
+   name = 0;
+   if (f.name) {
       name = new char[strlen(f.name)+1];
-      if (name)
-         strcpy(name,f.name);
+      strcpy(name,f.name);
    }
-   fFd = f.fFd ;
+   valid = f.valid;
+   fFd = -1;
+   fHashTable = 0;
+   fHTutime = -1;
+   fError = 0;
 }
 
 //________________________________________________________________
@@ -330,11 +331,9 @@ kXR_int32 XrdSutPFile::Open(kXR_int32 opt, bool *wasopen,
    if (!nam && fFd > -1) {
       if (opt > 0) {
          // Make sure that the write flag is set
-         long omode = 0;
-         if (fcntl(fFd, F_GETFL, &omode) != -1) {
-            if (!(omode | O_WRONLY))
-               return Err(kPFErrFileAlreadyOpen,"Open");
-         }
+         int omode = fcntl(fFd, F_GETFL);
+         if (omode != -1 && (omode & O_ACCMODE) == O_RDONLY)
+            return Err(kPFErrFileAlreadyOpen,"Open");
       }
       if (wasopen) *wasopen = 1;
       return fFd;
@@ -565,11 +564,14 @@ kXR_int32 XrdSutPFile::WriteHeader(XrdSutPFHeader hd)
    }
    //
    // Ready to write: check we got the file
-   if (fFd < 0)
+   if (fFd < 0) {
+      delete[] bout;
       return Err(kPFErrFileNotOpen,"WriteHeader");
+   }
    //
    // Set the offset
    if (lseek(fFd, 0, SEEK_SET) == -1) {
+      delete[] bout;
       return Err(kPFErrSeek,"WriteHeader","SEEK_SET",(const char *)&fFd);
    }
 
@@ -577,7 +579,8 @@ kXR_int32 XrdSutPFile::WriteHeader(XrdSutPFHeader hd)
    // Now write the buffer to the stream
    while ((nw = write(fFd, bout, ltot)) < 0 && errno == EINTR)
       errno = 0;
- 
+   delete[] bout;
+
    return nw;
 }
 
@@ -652,8 +655,12 @@ kXR_int32 XrdSutPFile::WriteEntry(XrdSutPFEntry ent)
    kXR_int32 lastindofs = indofs;
    while (!found && nr > 0 && indofs > 0) {
       nr = ReadInd(indofs, ind);
+      if (nr < 0) {
+         if (!wasopen) Close();
+         return -1;
+      }
       if (nr) {
-         if (ind.entofs > 0 && !strcmp(ent.name,ind.name)) {
+         if (ind.entofs > 0 && ind.name && !strcmp(ent.name,ind.name)) {
             found = 1;
             break;
          }
@@ -831,7 +838,7 @@ kXR_int32 XrdSutPFile::UpdateCount(const char *tag, int *cnt,
    bool found = 0;
    if (fHashTable) {
       kXR_int32 *refofs = fHashTable->Find(tag);
-      if (*refofs > 0) {
+      if (refofs && *refofs > 0) {
          // Read it out
          if (ReadInd(*refofs, ind) < 0) {
             Close();
@@ -849,11 +856,9 @@ kXR_int32 XrdSutPFile::UpdateCount(const char *tag, int *cnt,
             return -1;
          }
          // Check compatibility
-         if (strlen(ind.name) == strlen(tag)) {
-            if (!strncmp(ind.name,tag,strlen(tag))) {
-               found = 1;
-               break;
-            }
+         if (ind.entofs > 0 && ind.name && !strcmp(ind.name,tag)) {
+            found = 1;
+            break;
          }
          // Next index entry
          indofs = ind.nxtofs;
@@ -923,7 +928,7 @@ kXR_int32 XrdSutPFile::ReadEntry(const char *tag,
 
    // Make sure we got an open stream
    bool wasopen = 0;
-   if (Open(1 &wasopen) < 0)
+   if (Open(1, &wasopen) < 0)
       return -1;
 
    // Read the header
@@ -966,11 +971,9 @@ kXR_int32 XrdSutPFile::ReadEntry(const char *tag,
             return -1;
          }
          // Check compatibility
-         if (strlen(ind.name) == strlen(tag)) {
-            if (!strncmp(ind.name,tag,strlen(tag))) {
-               found = 1;
-               break;
-            }
+         if (ind.entofs > 0 && ind.name && !strcmp(ind.name,tag)) {
+            found = 1;
+            break;
          }
          // Next index entry
          indofs = ind.nxtofs;
@@ -1132,19 +1135,17 @@ kXR_int32 XrdSutPFile::RemoveEntry(const char *tag)
             return -1;
          }
          // Check compatibility
-         if (strlen(ind.name) == strlen(tag)) {
-            if (!strncmp(ind.name,tag,strlen(tag))) {
-               found = 1;
-               break;
-            }
+         if (ind.entofs > 0 && ind.name && !strcmp(ind.name,tag)) {
+            found = 1;
+            break;
          }
          // Next index entry
          indofs = ind.nxtofs;
       }
    }
    //
-   // Get entry now, if index found
-   if (found) {
+   // Get entry now, if index found and the entry is active
+   if (found && ind.entofs > 0) {
       // Reset entry area
       short status = kPFE_inactive;
       if (lseek(fFd, ind.entofs, SEEK_SET) == -1) {
@@ -1225,6 +1226,12 @@ kXR_int32 XrdSutPFile::RemoveEntry(kXR_int32 ofs)
    if (ReadInd(ofs, ind) < 0) {
       Close();
       return -1;
+   }
+   //
+   // The entry must be active
+   if (ind.entofs <= 0) {
+      Close();
+      return Err(kPFErrBadInputs,"RemoveEntry");
    }
    //
    // Reset entry area
@@ -1342,7 +1349,8 @@ kXR_int32 XrdSutPFile::WriteInd(kXR_int32 ofs, XrdSutPFEntInd ind)
    // Now write the buffer to the stream
    while ((nw = write(fFd, bout, ltot)) < 0 && errno == EINTR)
       errno = 0;
- 
+   delete[] bout;
+
    return nw;
 }
 
@@ -1424,7 +1432,8 @@ kXR_int32 XrdSutPFile::WriteEnt(kXR_int32 ofs, XrdSutPFEntry ent)
    // Now write the buffer to the stream
    while ((nw = write(fFd, bout, ltot)) < 0 && errno == EINTR)
       errno = 0;
- 
+   delete[] bout;
+
    return nw;
 }
 
@@ -1519,9 +1528,18 @@ kXR_int32 XrdSutPFile::ReadInd(kXR_int32 ofs, XrdSutPFEntInd &ind)
       delete[] ind.name;
       ind.name = 0;
    }
+   // The index entries follow each other in the file, thus an index which
+   // points back makes a loop
+   if (ind.nxtofs < 0 || (ind.nxtofs > 0 && ind.nxtofs <= ofs))
+      return Err(kPFErrCorrupt,"ReadInd","offset of next index entry");
+   // The name must be inside the file
+   struct stat st;
+   if (fstat(fFd, &st) == -1)
+      return Err(kPFErrStat,"ReadInd",name);
+   if (lnam < 0 || lnam > (long long)st.st_size - ofs - nrdt)
+      return Err(kPFErrCorrupt,"ReadInd","length of name");
    if (lnam) {
-      if (lnam > 0)
-         ind.name = new char[lnam+1];
+      ind.name = new char[lnam+1];
       if (ind.name) {
          if ((nr = read(fFd,ind.name,lnam)) != lnam)
             return Err(kPFErrRead,"ReadInd",(const char *)&fFd);
@@ -1564,57 +1582,32 @@ kXR_int32 XrdSutPFile::ReadEnt(kXR_int32 ofs, XrdSutPFEntry &ent)
    if ((nr = read(fFd,&ent.mtime,sizeof(kXR_int32))) != sizeof(kXR_int32))
       return Err(kPFErrRead,"ReadEnt",(const char *)&fFd);
    nrdt += nr;
-   // the length of the first buffer ...
-   if ((nr = read(fFd,&ent.buf1.len,sizeof(kXR_int32))) != sizeof(kXR_int32))
+   // the lengths of the four buffers ...
+   kXR_int32 blen[4];
+   if ((nr = read(fFd,blen,sizeof(blen))) != sizeof(blen))
       return Err(kPFErrRead,"ReadEnt",(const char *)&fFd);
    nrdt += nr;
-   // the length of the second buffer ...
-   if ((nr = read(fFd,&ent.buf2.len,sizeof(kXR_int32))) != sizeof(kXR_int32))
-      return Err(kPFErrRead,"ReadEnt",(const char *)&fFd);
-   nrdt += nr;
-   // the length of the third buffer ...
-   if ((nr = read(fFd,&ent.buf3.len,sizeof(kXR_int32))) != sizeof(kXR_int32))
-      return Err(kPFErrRead,"ReadEnt",(const char *)&fFd);
-   nrdt += nr;
-   // the length of the fourth buffer ...
-   if ((nr = read(fFd,&ent.buf4.len,sizeof(kXR_int32))) != sizeof(kXR_int32))
-      return Err(kPFErrRead,"ReadEnt",(const char *)&fFd);
-   nrdt += nr;
-   // Allocate space for the first buffer and read it (if any) ...
-   if (ent.buf1.len) {
-      ent.buf1.buf = new char[ent.buf1.len];
-      if (!ent.buf1.buf)
-         return Err(kPFErrOutOfMemory,"ReadEnt");
-      if ((nr = read(fFd,ent.buf1.buf,ent.buf1.len)) != ent.buf1.len)
-         return Err(kPFErrRead,"ReadEnt",(const char *)&fFd);
-      nrdt += nr;
+   // ... which must be inside the file
+   struct stat st;
+   if (fstat(fFd, &st) == -1)
+      return Err(kPFErrStat,"ReadEnt",name);
+   long long left = (long long)st.st_size - ofs - nrdt;
+   for (int i = 0; i < 4; i++) {
+      if (blen[i] < 0 || blen[i] > left)
+         return Err(kPFErrCorrupt,"ReadEnt","buffer length");
+      left -= blen[i];
    }
-   // Allocate space for the second buffer and read it (if any) ...
-   if (ent.buf2.len) {
-      ent.buf2.buf = new char[ent.buf2.len];
-      if (!ent.buf2.buf)
-         return Err(kPFErrOutOfMemory,"ReadEnt");
-      if ((nr = read(fFd,ent.buf2.buf,ent.buf2.len)) != ent.buf2.len)
-         return Err(kPFErrRead,"ReadEnt",(const char *)&fFd);
-      nrdt += nr;
-   }
-   // Allocate space for the third buffer and read it (if any) ...
-   if (ent.buf3.len) {
-      ent.buf3.buf = new char[ent.buf3.len];
-      if (!ent.buf3.buf)
-         return Err(kPFErrOutOfMemory,"ReadEnt");
-      if ((nr = read(fFd,ent.buf3.buf,ent.buf3.len)) != ent.buf3.len)
-         return Err(kPFErrRead,"ReadEnt",(const char *)&fFd);
-      nrdt += nr;
-   }
-   // Allocate space for the fourth buffer and read it (if any) ...
-   if (ent.buf4.len) {
-      ent.buf4.buf = new char[ent.buf4.len];
-      if (!ent.buf4.buf)
-         return Err(kPFErrOutOfMemory,"ReadEnt");
-      if ((nr = read(fFd,ent.buf4.buf,ent.buf4.len)) != ent.buf4.len)
-         return Err(kPFErrRead,"ReadEnt",(const char *)&fFd);
-      nrdt += nr;
+   // Read the buffers (if any)
+   XrdSutPFBuf *bufs[4] = {&ent.buf1, &ent.buf2, &ent.buf3, &ent.buf4};
+   for (int i = 0; i < 4; i++) {
+      bufs[i]->SetBuf();
+      if (blen[i] > 0) {
+         bufs[i]->buf = new char[blen[i]];
+         bufs[i]->len = blen[i];
+         if ((nr = read(fFd,bufs[i]->buf,blen[i])) != blen[i])
+            return Err(kPFErrRead,"ReadEnt",(const char *)&fFd);
+         nrdt += nr;
+      }
    }
 
    return nrdt;
@@ -1695,48 +1688,28 @@ kXR_int32 XrdSutPFile::Browse(void *oout)
                   }
                   char smt[20] = {0};
                   XrdSutTimeString(ent.mtime,smt);
-		  std::string buffer;
-                  char buf[2048] = {0};
-                  memset(buf,0,2048);
-                  sprintf(buf,"// #%d mod:%s",i+1,smt);
-                  buffer = buf;
-                  sprintf(buf," name:%s",ind.name);
-                  buffer += buf;
-                  fprintf(out,"%s\n",buffer.c_str());
+                  fprintf(out,"// #%d mod:%s name:%s\n",i+1,smt,
+                          ind.name ? ind.name : "");
 
-		  buffer.clear();
-                  sprintf(buf,"//    buf");
-		  buffer = buf;
-
+                  std::string buffer = "//    buf";
                   if (ent.cnt == 1) {
-                     if (ent.buf1.len && ent.buf1.buf)
-		     {
-                        sprintf(buf,": %.*s",ent.buf1.len,ent.buf1.buf);
-			buffer += buf;
-		     }
-                     if (ent.buf2.len && ent.buf2.buf)
-		     {
-                        sprintf(buf,": %.*s",ent.buf2.len,ent.buf2.buf);
-			buffer += buf;
-		     }
-                     if (ent.buf3.len && ent.buf3.buf)
-		     {
-                        sprintf(buf,": %.*s",ent.buf3.len,ent.buf3.buf);
-			buffer += buf;
-		     }
-                     if (ent.buf4.len && ent.buf4.buf)
-		     {
-                        sprintf(buf,": %.*s",ent.buf4.len,ent.buf4.buf);
-			buffer += buf;
-		     }
+                     XrdSutPFBuf *bufs[4] = {&ent.buf1, &ent.buf2,
+                                             &ent.buf3, &ent.buf4};
+                     for (XrdSutPFBuf *b : bufs) {
+                        if (b->len > 0 && b->buf) {
+                           buffer += ": ";
+                           buffer.append(b->buf, b->len);
+                        }
+                     }
                   } else {
-                     sprintf(buf,":%d:%d:%d:%d",
-                                 ent.buf1.len,ent.buf2.len,ent.buf3.len,
-                                 ent.buf4.len);
-		     buffer += buf;
-		     buffer += " (protected)";
+                     char lens[64];
+                     snprintf(lens,sizeof(lens),":%d:%d:%d:%d",
+                              ent.buf1.len,ent.buf2.len,ent.buf3.len,
+                              ent.buf4.len);
+                     buffer += lens;
+                     buffer += " (protected)";
                   }
-                  fprintf(out,"%s\n",buf);
+                  fprintf(out,"%s\n",buffer.c_str());
                }
             }
             fprintf(out,"//\n");
@@ -1773,7 +1746,7 @@ kXR_int32 XrdSutPFile::Browse(void *oout)
                fprintf(out,
                    "// #:%d  st:%d cn:%d  buf:%d,%d,%d,%d mod:%s name:%s\n",
                    nn,ent.status,ent.cnt,ent.buf1.len,ent.buf2.len,ent.buf3.len,
-                   ent.buf4.len,smt,ind.name);
+                   ent.buf4.len,smt,ind.name ? ind.name : "");
             }
          }
 
@@ -1820,8 +1793,11 @@ kXR_int32 XrdSutPFile::Trim(const char *fbak)
    }
 
    // Move file
-   if (rename(name,nbak) == -1)
-      return Err(kPFErrFileRename,"Trim",name,nbak);
+   XrdOucString sbak(nbak);
+   if (nbak != fbak)
+      delete[] nbak;
+   if (rename(name,sbak.c_str()) == -1)
+      return Err(kPFErrFileRename,"Trim",name,sbak.c_str());
 
    // Create new file
    int fdnew = Open(1);
@@ -1829,7 +1805,7 @@ kXR_int32 XrdSutPFile::Trim(const char *fbak)
       return -1;
 
    // Open backup file
-   int fdbck = Open(1,0,nbak);
+   int fdbck = Open(1,0,sbak.c_str());
    if (fdbck < 0) {
       Close();
       return -1;
@@ -1995,10 +1971,12 @@ kXR_int32 XrdSutPFile::UpdateHashTable(bool force)
       while (nxtofs > 0) {
          if (ReadInd(nxtofs, ind) < 0)
             return -1;
-         ne++;
-         // Fill the table 
-         kXR_int32 *key = new kXR_int32(nxtofs);
-         fHashTable->Add(ind.name,key);
+         // Fill the table with the active entries: an entry which was
+         // removed keeps its index, with the same name as a new entry
+         if (ind.entofs > 0 && ind.name) {
+            ne++;
+            fHashTable->Add(ind.name, new kXR_int32(nxtofs), 0, Hash_replace);
+         }
          // Go to next
          nxtofs = ind.nxtofs;
       }
@@ -2169,7 +2147,7 @@ kXR_int32 XrdSutPFile::Err(kXR_int32 code, const char *loc,
    // message
    EPNAME("PFile::Err");
 
-   char buf[XrdSutMAXBUF];
+   char buf[XrdSutMAXBUF] = {0};
    int fd = 0, lp = 0, lt = 0;
 
    // Save code for later use
@@ -2256,6 +2234,10 @@ kXR_int32 XrdSutPFile::Err(kXR_int32 code, const char *loc,
       case kPFErrBadOp:
          snprintf(buf,XrdSutMAXBUF,
                   "XrdSutPFile::%s: bad option: %s", loc,em1);
+         break;
+      case kPFErrCorrupt:
+         snprintf(buf,XrdSutMAXBUF,
+                  "XrdSutPFile::%s: file is corrupted: bad %s", loc,em1);
          break;
       default:
          DEBUG("unknown error code: "<<code);

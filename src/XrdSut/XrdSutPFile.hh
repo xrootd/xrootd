@@ -76,7 +76,8 @@ enum EPFileErrors {
    kPFErrRead,
    kPFErrOutOfMemory,
    kPFErrLenMismatch,
-   kPFErrBadOp
+   kPFErrBadOp,
+   kPFErrCorrupt
 };
 
 class XrdSutPFEntry;
