@@ -170,9 +170,7 @@ XrdOucString::XrdOucString(const char *s, int ls)
    // If required, allocate the buffer to the requested size
    if (ls > 0)
       str = bufalloc(ls+1);
-   int lr = s ? strlen(s) : 0;
-   if (lr >= 0)
-      assign(s,0,ls-1);
+   assign(s,0,ls-1);
 }
 
 //___________________________________________________________________________
@@ -508,7 +506,9 @@ void XrdOucString::assign(const char *s, int j, int k)
    // For k == -1 assign all string starting from position j (inclusive).
    // Use j == 0 and k == -1 to assign the full string.
 
-   int ls = s ? strlen(s) : 0;
+   // With an end of the portion, read only up to it: s can be a buffer
+   // without a null byte, for example in XrdOucString(const char *, int)
+   int ls = s ? ((k >= 0) ? (int)strnlen(s, (size_t)k+1) : (int)strlen(s)) : 0;
    if (!s) {
       // We are passed an empty string
       if (str) {
