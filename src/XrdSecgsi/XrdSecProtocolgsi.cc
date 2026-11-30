@@ -1813,6 +1813,17 @@ int XrdSecProtocolgsi::Authenticate(XrdSecCredentials *cred,
    // The step indicates what we are supposed to do
    step = bpar->GetStep();
    stepstr = ClientStepStr(step);
+   //
+   // The client must send the step which we asked for. A step out of order
+   // can replace a chain of the handshake by a chain of the cache, and the
+   // end of the handshake then deletes the chain of the cache.
+   int expected = kXGC_certreq;
+   if (hs->LastStep == kXGS_cert)
+      expected = kXGC_cert;
+   else if (hs->LastStep == kXGS_pxyreq)
+      expected = kXGC_sigpxy;
+   if (step != expected)
+      return ErrS(hs->ID,ei,bpar,0,0,kGSErrBadOpt,"unexpected step",stepstr);
    // Dump, if requested
    XrdOucString bmsg;
    if (QTRACE(Dump)) {
