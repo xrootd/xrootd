@@ -17,6 +17,7 @@
 //------------------------------------------------------------------------------
 
 #include "XrdCl/XrdClDefaultEnv.hh"
+#include "XrdCl/XrdClRestricted.hh"
 #include "XrdCl/XrdClConstants.hh"
 #include "XrdCl/XrdClPostMaster.hh"
 #include "XrdCl/XrdClStopAtExit.hh"
@@ -309,6 +310,7 @@ namespace XrdCl
     REGISTER_VAR_INT( varsInt, "XRateThreshold",          DefaultXRateThreshold          );
     REGISTER_VAR_INT( varsInt, "CpRetry",                 DefaultCpRetry                 );
     REGISTER_VAR_INT( varsInt, "CpUsePgWrtRd",            DefaultCpUsePgWrtRd            );
+    REGISTER_VAR_INT( varsInt, "RestrictedMode",          0                              );
 
     REGISTER_VAR_STR( varsStr, "ClientMonitor",           DefaultClientMonitor           );
     REGISTER_VAR_STR( varsStr, "ClientMonitorParam",      DefaultClientMonitorParam      );
@@ -657,6 +659,12 @@ namespace XrdCl
         Env *env = GetEnv();
         Log *log = GetLog();
         __atomic_store_n( &sMonitorInitialized, true, __ATOMIC_RELEASE );
+        if( Restricted::IsOn() )
+        {
+          log->Debug( UtilityMsg, "Restricted mode: no monitoring" );
+          return 0;
+        }
+
         std::string monitorLib = DefaultClientMonitor;
         env->GetString( "ClientMonitor", monitorLib );
         if( monitorLib.empty() )

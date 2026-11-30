@@ -20,6 +20,7 @@
 #include "XrdCl/XrdClLog.hh"
 #include "XrdCl/XrdClUtils.hh"
 #include "XrdCl/XrdClDefaultEnv.hh"
+#include "XrdCl/XrdClRestricted.hh"
 #include "XrdCl/XrdClConstants.hh"
 #include "XrdCks/XrdCksCalc.hh"
 #include "XrdCks/XrdCksLoader.hh"
@@ -74,6 +75,13 @@ namespace XrdCl
     CalcMap::iterator it = pCalculators.find( algName );
     if( it == pCalculators.end() )
     {
+      if( Restricted::IsOn() )
+      {
+        log->Error( UtilityMsg, "Restricted mode: %s is not a built-in "
+                    "checksum", algName.c_str() );
+        return 0;
+      }
+
       char *errBuff = new char[1024];
       log->Dump( UtilityMsg, "Attempting to load a calculator for: %s",
                  algName.c_str() );

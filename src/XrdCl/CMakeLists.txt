@@ -9,6 +9,7 @@ add_library(XrdCl SHARED
                                  XrdClConstants.hh
   XrdClEnv.cc                    XrdClEnv.hh
   XrdClDefaultEnv.cc             XrdClDefaultEnv.hh
+  XrdClRestricted.cc             XrdClRestricted.hh
   XrdClURL.cc                    XrdClURL.hh
   XrdClStatus.cc                 XrdClStatus.hh
   XrdClSocket.cc                 XrdClSocket.hh

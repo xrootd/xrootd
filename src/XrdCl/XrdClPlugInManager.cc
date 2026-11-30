@@ -24,6 +24,7 @@
 
 #include "XrdCl/XrdClPlugInManager.hh"
 #include "XrdCl/XrdClDefaultEnv.hh"
+#include "XrdCl/XrdClRestricted.hh"
 #include "XrdCl/XrdClLog.hh"
 #include "XrdCl/XrdClConstants.hh"
 #include "XrdCl/XrdClUtils.hh"
@@ -145,6 +146,13 @@ namespace XrdCl
   //----------------------------------------------------------------------------
   PlugInFactory *PlugInManager::GetFactory( const std::string url )
   {
+    //--------------------------------------------------------------------------
+    // xrdcp --server can set the restricted mode after the plug-ins were
+    // loaded, so do not use them
+    //--------------------------------------------------------------------------
+    if( Restricted::IsOn() )
+      return nullptr;
+
     XrdSysMutexHelper scopedLock( pMutex );
 
     if( pDefaultFactory && pDefaultFactory->isEnv )
@@ -191,6 +199,12 @@ namespace XrdCl
     Env *env = DefaultEnv::GetEnv();
 
     log->Debug( PlugInMgrMsg, "Initializing plug-in manager..." );
+
+    if( Restricted::IsOn() )
+    {
+      log->Debug( PlugInMgrMsg, "Restricted mode: no plug-ins are loaded" );
+      return;
+    }
 
     //--------------------------------------------------------------------------
     // Check if a default plug-in has been specified in the environment

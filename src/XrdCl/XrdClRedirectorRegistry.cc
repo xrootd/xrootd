@@ -9,6 +9,7 @@
 #include "XrdCl/XrdClMetalinkRedirector.hh"
 #include "XrdCl/XrdClPostMasterInterfaces.hh"
 #include "XrdCl/XrdClDefaultEnv.hh"
+#include "XrdCl/XrdClRestricted.hh"
 #include "XrdCl/XrdClConstants.hh"
 #include "XrdCl/XrdClLog.hh"
 
@@ -83,7 +84,8 @@ URL RedirectorRegistry::ConvertLocalfile( const URL &url )
   int localml = DefaultLocalMetalinkFile;
   DefaultEnv::GetEnv()->GetInt( "LocalMetalinkFile", localml );
 
-  if( localml && url.GetProtocol() == "root" && url.GetHostName() == "localfile" )
+  if( localml && !Restricted::IsOn() &&
+      url.GetProtocol() == "root" && url.GetHostName() == "localfile" )
   {
     Log *log = DefaultEnv::GetLog();
     log->Warning( PostMasterMsg,

@@ -640,6 +640,23 @@ int XrdCpConfig::a2z(const char *item, long long *val,
 }
 
 /******************************************************************************/
+/* Local:                    i s R e s t r i c t e d                          */
+/******************************************************************************/
+
+// Use the same rule as XrdCl to read XRD_RESTRICTEDMODE: an integer which is
+// not zero sets the mode, and a value that is not an integer has no effect.
+//
+static bool isRestricted()
+{
+   const char *val = getenv("XRD_RESTRICTEDMODE");
+   char *endPtr = 0;
+
+   if (!val || !*val) return false;
+   long mode = strtol(val, &endPtr, 0);
+   return !*endPtr && mode != 0;
+}
+
+/******************************************************************************/
 /* Private:                       d e f C k s                                 */
 /******************************************************************************/
   
@@ -661,10 +678,11 @@ int XrdCpConfig::defCks(const char *opval)
    char  csName[XrdCksData::NameSize];
    int   n;
 
-// Initialize the checksum manager if we have not done so already
+// Initialize the checksum manager if we have not done so already. In the
+// restricted mode of the client, load no checksum plug-ins.
 //
    if (!CksMan)
-      {CksMan = new XrdCksManager(Log, 0, myVer, true);
+      {CksMan = new XrdCksManager(Log, 0, myVer, !isRestricted());
        if (!(CksMan->Init("")))
           {delete CksMan; CksMan = 0;
            FMSG("Unable to initialize checksum processing.", 13);
