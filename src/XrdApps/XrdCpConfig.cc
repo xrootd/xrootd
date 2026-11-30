@@ -244,7 +244,7 @@ void XrdCpConfig::Config(int aCnt, char **aVec, int opts)
 do{while(optind < Argc && Legacy(optind)) {}
    if ((opC = getopt_long(Argc, Argv, opLetters, opVec, &i)) != (char)-1)
       switch(opC)
-         {case OpCksum:         defCks(optarg);
+         {case OpCksum:         CksArgs.push_back(optarg);
                                 break;
           case OpCoerce:        OpSpec |= DoCoerce;
                                 break;
@@ -367,6 +367,12 @@ do{while(optind < Argc && Legacy(optind)) {}
                                 break;
          }
   } while(opC != (char)-1 && optind < Argc);
+
+// Process the checksum options now, as the restricted mode of --server must
+// be known before a checksum plug-in can load. Keep the strings, because
+// CksVal points into them.
+//
+   for (const std::string &cks : CksArgs) defCks(cks.c_str());
 
 // Make sure we have the right number of files
 //
@@ -679,10 +685,12 @@ int XrdCpConfig::defCks(const char *opval)
    int   n;
 
 // Initialize the checksum manager if we have not done so already. In the
-// restricted mode of the client, load no checksum plug-ins.
+// restricted mode of the client, which --server also sets, load no checksum
+// plug-ins.
 //
    if (!CksMan)
-      {CksMan = new XrdCksManager(Log, 0, myVer, !isRestricted());
+      {bool restricted = isRestricted() || (OpSpec & DoServer);
+       CksMan = new XrdCksManager(Log, 0, myVer, !restricted);
        if (!(CksMan->Init("")))
           {delete CksMan; CksMan = 0;
            FMSG("Unable to initialize checksum processing.", 13);
@@ -872,7 +880,7 @@ int XrdCpConfig::Legacy(int oIndex)
   
 int XrdCpConfig::Legacy(const char *theOp, const char *theArg)
 {
-   if (!strcmp(theOp, "-adler")) return defCks("adler32:source");
+   if (!strcmp(theOp, "-adler")) {CksArgs.push_back("adler32:source"); return 1;}
 
    if (!strncmp(theOp, "-DI", 3) || !strncmp(theOp, "-DS", 3))
       return defOpt(theOp, theArg);
@@ -884,7 +892,7 @@ int XrdCpConfig::Legacy(const char *theOp, const char *theArg)
 
    if (!strcmp(theOp, "-np")) {OpSpec |= DoNoPbar; return 1;}
 
-   if (!strcmp(theOp, "-md5")) return defCks("md5:source");
+   if (!strcmp(theOp, "-md5")) {CksArgs.push_back("md5:source"); return 1;}
 
    if (!strncmp(theOp,"-OD",3) || !strncmp(theOp,"-OS",3)) return defOpq(theOp);
 

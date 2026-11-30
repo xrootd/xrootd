@@ -282,5 +282,10 @@ static const int    dfltSrcs   = 12;
        char       **parmVal;
        int          parmCnt;
        int          isLcl;
+
+// The checksum options, which Config() processes after all other options.
+// Thus, it knows whether --server is set before it loads a checksum. CksVal
+// points into one of them, so they stay until the destructor.
+std::vector<std::string> CksArgs;
 };
 #endif

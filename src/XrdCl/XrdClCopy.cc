@@ -496,10 +496,26 @@ int main( int argc, char **argv )
   ProcessCommandLineEnv( &config );
 
   //----------------------------------------------------------------------------
+  // A server runs xrdcp --server for a remote user, so use the restricted
+  // mode. The server also sets XRD_RESTRICTEDMODE=1, which applies before the
+  // plug-ins load. This covers a copy program which does not set it. Set it
+  // after the -DI options, so that they cannot turn it off.
+  //----------------------------------------------------------------------------
+  Log *log = DefaultEnv::GetLog();
+  if( config.Want( XrdCpConfig::DoServer ) &&
+      !DefaultEnv::GetEnv()->PutInt( "RestrictedMode", 1 ) )
+  {
+    int restricted = 0;
+    DefaultEnv::GetEnv()->GetInt( "RestrictedMode", restricted );
+    if( !restricted )
+      log->Warning( UtilityMsg, "XRD_RESTRICTEDMODE=0 turns off the "
+                    "restricted mode of --server" );
+  }
+
+  //----------------------------------------------------------------------------
   // Set options
   //----------------------------------------------------------------------------
   CopyProcess process;
-  Log *log = DefaultEnv::GetLog();
   if( config.Dlvl )
   {
     if( config.Dlvl == 1 ) log->SetLevel( Log::InfoMsg );
