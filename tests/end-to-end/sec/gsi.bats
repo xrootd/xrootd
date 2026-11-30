@@ -67,6 +67,31 @@ teardown() {
     X509_USER_PROXY=relative.proxy run -0 xrdfs "$SERVER_URL" query config version
 }
 
+# The server copied the name of the crypto module into a buffer of 10 bytes
+# on the heap and a buffer of 80 bytes on the stack.
+@test "a crypto module with a long name does not stop the server" {
+    python3 "$BATS_TEST_DIRNAME/gsi_certreq.py" --cryptomod "$(printf '%0200d' 0)" \
+        localhost "$SERVER_PORT"
+    run -0 python3 "$BATS_TEST_DIRNAME/gsi_certreq.py" localhost "$SERVER_PORT"
+    assert_output 'authmore'
+}
+
+@test "the server refuses a crypto module with a long name" {
+    run -0 python3 "$BATS_TEST_DIRNAME/gsi_certreq.py" --cryptomod "$(printf '%0200d' 0)" \
+        localhost "$SERVER_PORT"
+    assert_output 'error 3030'
+}
+
+@test "the server loads no library for a crypto module with a path in its name" {
+    python3 "$BATS_TEST_DIRNAME/gsi_certreq.py" --cryptomod '../ssl' localhost "$SERVER_PORT"
+    run -1 grep -F 'libXrdCrypto../ssl' "$SERVER_LOG"
+}
+
+@test "the server loads no crypto module which its configuration does not name" {
+    python3 "$BATS_TEST_DIRNAME/gsi_certreq.py" --cryptomod 'abc' localhost "$SERVER_PORT"
+    run -1 grep -F 'libXrdCryptoabc' "$SERVER_LOG"
+}
+
 @test "the client signs its requests" {
     xrdfs "$SERVER_URL" query config version
     run -0 grep -F 'XrdSecProtect loaded' "$XRD_LOGFILE"
