@@ -35,8 +35,15 @@
 //!
 //! - the client loads no plug-ins and no monitoring library;
 //! - the client uses only the built-in checksums;
-//! - the client does not read a local metalink file (root://localfile).
+//! - the client does not read a local metalink file (root://localfile);
+//! - the client follows only redirects to remote xroot servers, also to the
+//!   replicas of a metalink.
 //------------------------------------------------------------------------------
+
+namespace XrdCl
+{
+  class URL;
+}
 
 namespace XrdCl::Restricted
 {
@@ -44,6 +51,15 @@ namespace XrdCl::Restricted
   //! @return true if the restricted mode is set in the environment
   //----------------------------------------------------------------------------
   bool IsOn();
+
+  //----------------------------------------------------------------------------
+  //! Check the URL of a redirect in the restricted mode. The protocol must be
+  //! root, xroot, roots or xroots, and the host must not be "localfile".
+  //! Thus, a server cannot send the client to a local file.
+  //!
+  //! @return true if the client can follow the redirect
+  //----------------------------------------------------------------------------
+  bool IsRedirectAllowed( const URL &url );
 }
 
 #endif // __XRD_CL_RESTRICTED_HH__

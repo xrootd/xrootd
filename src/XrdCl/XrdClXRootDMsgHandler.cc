@@ -25,6 +25,7 @@
 #include "XrdCl/XrdClXRootDMsgHandler.hh"
 #include "XrdCl/XrdClLog.hh"
 #include "XrdCl/XrdClDefaultEnv.hh"
+#include "XrdCl/XrdClRestricted.hh"
 #include "XrdCl/XrdClConstants.hh"
 #include "XrdCl/XrdClXRootDTransport.hh"
 #include "XrdCl/XrdClMessage.hh"
@@ -647,6 +648,21 @@ namespace XrdCl
           pStatus = Status( stError, errInvalidRedirectURL );
           log->Error( XRootDMsg, "[%s] Got invalid redirection URL: %s",
                       pUrl.GetHostId().c_str(), urlInfo.c_str() );
+          HandleResponse();
+          return;
+        }
+
+        //----------------------------------------------------------------------
+        // In the restricted mode, the server must not send us to a local file
+        // or to a protocol that needs a plug-in. Check before the decision to
+        // give the URL to the caller, because the caller can follow it.
+        //----------------------------------------------------------------------
+        if( Restricted::IsOn() && !Restricted::IsRedirectAllowed( newUrl ) )
+        {
+          pStatus = Status( stError, errInvalidRedirectURL );
+          log->Error( XRootDMsg, "[%s] Restricted mode: refused redirection "
+                      "to %s", pUrl.GetHostId().c_str(),
+                      newUrl.GetObfuscatedURL().c_str() );
           HandleResponse();
           return;
         }

@@ -23,6 +23,9 @@
 
 #include "XrdCl/XrdClRestricted.hh"
 #include "XrdCl/XrdClDefaultEnv.hh"
+#include "XrdCl/XrdClURL.hh"
+
+#include <strings.h>
 
 namespace XrdCl::Restricted
 {
@@ -35,5 +38,20 @@ namespace XrdCl::Restricted
     int value = 0;
     DefaultEnv::GetEnv()->GetInt( "RestrictedMode", value );
     return value != 0;
+  }
+
+  //----------------------------------------------------------------------------
+  // Allow only the xroot protocols. The other protocols need a plug-in, or
+  // they are local, for example file and stdio. "root://localfile" is the old
+  // name of a local metalink file, so refuse it also when the client does not
+  // convert it.
+  //----------------------------------------------------------------------------
+  bool IsRedirectAllowed( const URL &url )
+  {
+    const std::string &protocol = url.GetProtocol();
+    if( protocol != "root" && protocol != "xroot" &&
+        protocol != "roots" && protocol != "xroots" )
+      return false;
+    return strcasecmp( url.GetHostName().c_str(), "localfile" ) != 0;
   }
 }
