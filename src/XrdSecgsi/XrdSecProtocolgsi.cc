@@ -3665,9 +3665,13 @@ int XrdSecProtocolgsi::ServerDoCertreq(XrdSutBuffer *br, XrdSutBuffer **bm,
    br->Deactivate(kXRS_issuer_hash);
 
    //
-   // Get options, if any
-   if (br->UnmarshalBucket(kXRS_clnt_opts, hs->Options) == 0)
+   // Get options, if any. Keep only the options of the client: with
+   // kOptsDelChn, the end of the handshake deleted the CA chain of the cache.
+   kXR_int32 clntOpts = 0;
+   if (br->UnmarshalBucket(kXRS_clnt_opts, clntOpts) == 0) {
+      hs->Options = clntOpts & kOptsClient;
       br->Deactivate(kXRS_clnt_opts);
+   }
 
    // We are done
    return 0;
