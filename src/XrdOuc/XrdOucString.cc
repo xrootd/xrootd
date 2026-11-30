@@ -966,19 +966,22 @@ void XrdOucString::hardreset()
 //___________________________________________________________________________
 void XrdOucString::reset(const char c, int j, int k)
 {
-   // Reset string making sure to erase completely the information.
+   // Set the bytes from j to k (inclusive) of the buffer to c; with c = 0,
+   // this erases completely the information. The last byte of the buffer
+   // stays a null byte, and the string ends at the first null byte.
 
-   j = (j >= 0 && j < siz) ? j : 0;
-   k = (k >= j && k < siz) ? k : siz-1;
-
-   if (!str)
+   if (!str || siz < 2)
       return;
+
+   j = (j >= 0 && j < siz-1) ? j : 0;
+   k = (k >= j && k < siz-1) ? k : siz-2;
 
    for (int i = j; i <= k; i++)
       str[i] = c;
 
-   while (str[len-1] == 0)
-      --len; 
+   if (k >= len)
+      str[k+1] = 0;
+   len = strlen(str);
 }
 
 //______________________________________________________________________________
