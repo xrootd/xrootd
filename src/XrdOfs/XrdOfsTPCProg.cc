@@ -281,7 +281,7 @@ int XrdOfsTPCProg::Xeq(bool &isIPv4)
 {
    EPNAME("Xeq");
    credFile cFile(Job);
-   const char *Args[6], *eVec[6], **envArg;
+   const char *Args[6], *eVec[8], **envArg;
    char *lP, *Colon, *cksVal, sBuff[8], *tident = Job->Info.Org;
    char *Quest = index(Job->Info.Key, '?');
    int i, rc, aNum = 0;
@@ -357,6 +357,12 @@ int XrdOfsTPCProg::Xeq(bool &isIPv4)
 // Determine if credentials are being passed, If so, pass where it is.
 //
    if (cFile.Path) eVec[i++] = cFile.pEnv;
+
+// The remote user selects the source, so run the client in its restricted
+// mode. It may use a local host only when the configuration allows it.
+//
+   eVec[i++] = "XRD_RESTRICTEDMODE=1";
+   if (Cfg.allowLocal) eVec[i++] = "XRD_RESTRICTEDALLOWLOCAL=1";
    eVec[i] = 0;
 
 // Start the job.

@@ -51,11 +51,13 @@ bool   doEcho;
 bool   autoRM;
 bool   noids;
 bool   fCreds;
+bool   allowLocal; // tpc.allow local: the copy program can use local hosts
 
        XrdOfsTPCConfig() : tpcMon(0), XfrProg(0), cksType(0), cPath(0), rPath(0),
                            maxTTL(15), dflTTL(7),  tcpSTRM(0),   tcpSMax(15),
                            xfrMax(9),  errMon(-3), LogOK(false), doEcho(false),
-                           autoRM(false), noids(true), fCreds(false)
+                           autoRM(false), noids(true), fCreds(false),
+                           allowLocal(false)
                            {}
 
       ~XrdOfsTPCConfig() {} // Never deleted
