@@ -35,7 +35,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cstdio>
-#include <iomanip>
+#include <string_view>
 #include <sys/param.h>
 #include <sys/types.h>
 
@@ -100,8 +100,8 @@ XrdSecProtocol *XrdSecGetProtocol(const char             *hostname,
 // Perform any required debugging
 //
    DEBUG("protocol request for host " <<hostname <<" token='"
-         <<(parms.size > 0 ? std::setw(parms.size) : std::setw(1))
-         <<(parms.size > 0 ? parms.buffer : "") <<"'");
+         <<(parms.size > 0 ? std::string_view(parms.buffer, parms.size)
+                           : std::string_view()) <<"'");
 
 // Check if the server wants no security.
 //
