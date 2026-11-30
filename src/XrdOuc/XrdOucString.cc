@@ -452,45 +452,33 @@ int XrdOucString::matches(const char *s, char wch)
    if (ls == 1)
       return 1;
 
+   // Match the whole string, from the first to the last character: a
+   // wild char matches any sequence of characters. On a mismatch after a
+   // wild char, let the last wild char take one more character.
    int rc = 1;
-   // Starting position for the check
-   int cs = 0;
-
-   // token delimiters and size
-   int tb = 0;                  // begin
-   char *ps = (char *)strchr(s+tb,wch);
-   bool next = 1;
-   while (next) {
-
-      // token end
-      int te = ps ? (ps - s) : ls;
-      // token size
-      int ts = te - tb;
-
-      if (ts) {
-         bool found = 0;
-         while (cs < len) {
-            if (!strncmp(str+cs,s+tb,ts)) {
-               cs += ts;
-               found = 1;
-               break;
-            }
-            cs++;
-         }
-         if (!found) {
-            rc = 0;
-            break;
-         }
+   const char *t = str;          // position in the local string
+   const char *p = s;            // position in the pattern
+   const char *star = 0;         // last wild char of the pattern
+   const char *tstar = 0;        // position in the string after it
+   while (*t) {
+      if (*p == wch) {
+         star = p++;
+         tstar = t;
+      } else if (*p && *p == *t) {
+         p++;
+         t++;
+      } else if (star) {
+         p = star + 1;
+         t = ++tstar;
+      } else {
+         rc = 0;
+         break;
       }
-      // next token begin, if any
-      tb = te + 1;
-      ps = (tb < ls) ? (char *)strchr(s+tb, wch) : 0;
-      next = (ps || (tb < ls)) ? 1 : 0;
    }
-
-   // If s does not end with a wild card
-   // make sure that everything has been checked
-   if (s[ls-1] != wch && cs < len)
+   // Only wild chars can be left in the pattern
+   while (rc > 0 && *p == wch)
+      p++;
+   if (*p)
       rc = 0;
 
    // The number of chars matching is the number of chars in s
