@@ -311,6 +311,7 @@ namespace XrdCl
     REGISTER_VAR_INT( varsInt, "CpRetry",                 DefaultCpRetry                 );
     REGISTER_VAR_INT( varsInt, "CpUsePgWrtRd",            DefaultCpUsePgWrtRd            );
     REGISTER_VAR_INT( varsInt, "RestrictedMode",          0                              );
+    REGISTER_VAR_INT( varsInt, "RestrictedAllowLocal",    0                              );
 
     REGISTER_VAR_STR( varsStr, "ClientMonitor",           DefaultClientMonitor           );
     REGISTER_VAR_STR( varsStr, "ClientMonitorParam",      DefaultClientMonitorParam      );
