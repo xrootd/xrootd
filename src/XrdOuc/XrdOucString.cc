@@ -30,6 +30,7 @@
 #include <cstring>
 #include <climits>
 #include <string>
+#include <vector>
 
 #include "XrdOuc/XrdOucString.hh"
 
@@ -756,15 +757,17 @@ int XrdOucString::replace(const char *s1, const char *s2, int from, int to)
    // length of replacing string
    int l2 = s2 ? strlen(s2) : 0;
 
-   // If new string is longer we need number of occurencies
-   int nr = 0;
+   // If new string is longer we need the positions of the occurrences,
+   // from the start as in the other cases
+   std::vector<int> pos;
    if (l1 < l2) {
       int at = find(s1,from);
       while (at > -1 && at <= (to-l1+1)) {
-         nr++;
+         pos.push_back(at);
          at = find(s1,at+l1);
       }
    }
+   int nr = (int)pos.size();
 
    // New size
    int nlen = (nr > 0) ? (len + nr*(l2-l1)) : len ;
@@ -800,20 +803,17 @@ int XrdOucString::replace(const char *s1, const char *s2, int from, int to)
             at = find(s1,at+l1);
          }
       } else if (dd > 0) {
-         int nc = nr;
-         int at = rfind(s1,to);
+         // Move the bytes from the end, so that each byte moves before
+         // a replacement overwrites it
          int atn = len;
-         while (at > -1 && at >= from) {
+         for (int nc = nr; nc > 0; nc--) {
+            int at = pos[nc-1];
             int ln = atn - at - l1;
             char *pc = str + at + l1 + nc*dd;
             if (ln > 0)
                memmove(pc,str+at+l1,ln);
-            if (l2 > 0)
-               memcpy(pc-l2,s2,l2);
-            nc--;
+            memcpy(pc-l2,s2,l2);
             atn = at;
-            if( at - l1 < 0 ) at = -1;
-            else at = rfind(s1,at-l1);
          }
          dl = nr*dd;
       }
