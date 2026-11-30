@@ -22,9 +22,15 @@ make_core() {
 
 # Write a core with make_core, or skip the test. lldb needs the permission
 # to debug, which a session without a terminal does not get on macOS until
-# DevToolsSecurity enables it.
+# DevToolsSecurity enables it. In the sandbox of Portage, gdb cannot open
+# /proc/<pid>/mem, thus it writes a core without the memory of the program.
+# That core does not have the directory of this run in the environment of the
+# program, and print_cores does not select it. A core which the kernel writes
+# has the memory, thus print_cores still works in the sandbox.
 require_core() {
     make_core "$1" || skip "no debugger which can write a core"
+    grep -qaF -- "$BATS_RUN_TMPDIR" "$1" ||
+        skip "the debugger wrote a core without the memory of the program"
 }
 
 @test "print_cores prints the backtrace of a core in the test directory" {
