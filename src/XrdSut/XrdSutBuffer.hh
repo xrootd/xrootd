@@ -31,14 +31,13 @@
 #ifndef __SUT_BUCKLIST_H__
 #include "XrdSut/XrdSutBuckList.hh"
 #endif
+#include "XrdOuc/XrdOucString.hh"
 
 /******************************************************************************/
 /*                                                                            */
 /*  Buffer structure for managing exchanged buckets                           */
 /*                                                                            */
 /******************************************************************************/
-
-class XrdOucString;
 
 class XrdSutBuffer {
 
