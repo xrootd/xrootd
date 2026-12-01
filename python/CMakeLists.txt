@@ -32,11 +32,21 @@ configure_file(setup.py setup.py)
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/VERSION "${XRootD_VERSION_STRING}")
 
 # On macOS, the name of the wheel depends on the deployment target, so we
-# need to set one if it's not already set.
+# need to set one if it's not already set. Use the version of the running
+# macOS: CMAKE_SYSTEM_VERSION is the version of the Darwin kernel, e.g. 24.6.0
+# on macOS 15, which gives a wheel that pip refuses to install.
 
 if(APPLE)
   if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
-    set(CMAKE_OSX_DEPLOYMENT_TARGET ${CMAKE_SYSTEM_VERSION})
+    execute_process(COMMAND sw_vers -productVersion
+      OUTPUT_VARIABLE PYXROOTD_MACOS_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE
+      RESULT_VARIABLE PYXROOTD_STATUS)
+    string(REGEX MATCH "^[0-9]+(\\.[0-9]+)?" CMAKE_OSX_DEPLOYMENT_TARGET
+      "${PYXROOTD_MACOS_VERSION}")
+    if(NOT PYXROOTD_STATUS EQUAL 0 OR NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+      message(FATAL_ERROR "Failed to determine the version of macOS. "
+                          "Please set CMAKE_OSX_DEPLOYMENT_TARGET.")
+    endif()
   endif()
   set(PYXROOTD_ENV ${CMAKE_COMMAND} -E env
     "MACOSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}")
