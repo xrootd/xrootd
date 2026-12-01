@@ -148,6 +148,42 @@ bool TPCHandler::Configure(const char *configfn, XrdOucEnv *myEnv)
             } else {
                 m_first_timeout = 2*m_timeout;
             }
+        } else if (!strcmp("tpc.max_active_transfers_per_queue", val)) {
+            if (!(val = Config.GetWord())) {
+                Config.Close();
+                m_log.Emsg("Config", "tpc.max_active_transfers_per_queue value not specified.");
+                return false;
+            }
+            int max_workers;
+            if (XrdOuca2x::a2i(m_log, "tpc.max_active_transfers_per_queue", val, &max_workers, 1, 1000)) return false;
+            m_request_manager.SetMaxWorkers(static_cast<unsigned>(max_workers));
+        } else if (!strcmp("tpc.max_active_transfers", val)) {
+            if (!(val = Config.GetWord())) {
+                Config.Close();
+                m_log.Emsg("Config", "tpc.max_active_transfers value not specified.");
+                return false;
+            }
+            int max_global = 0;
+            if (XrdOuca2x::a2i(m_log, "tpc.max_active_transfers", val, &max_global, 1, 100000)) return false;
+            m_request_manager.SetMaxGlobalWorkers(static_cast<unsigned>(max_global));
+        } else if (!strcmp("tpc.worker_idle_timeout", val)) {
+            if (!(val = Config.GetWord())) {
+                Config.Close();
+                m_log.Emsg("Config", "tpc.worker_idle_timeout value not specified.");
+                return false;
+            }
+            int idle_timeout;
+            if (XrdOuca2x::a2tm(m_log, "tpc.worker_idle_timeout", val, &idle_timeout, 1, 3600)) return false;
+            m_request_manager.SetWorkerIdleTimeout(std::chrono::seconds(idle_timeout));
+        } else if (!strcmp("tpc.max_waiting_transfers_per_queue", val)) {
+            if (!(val = Config.GetWord())) {
+                Config.Close();
+                m_log.Emsg("Config", "tpc.max_waiting_transfers_per_queue value not specified.");
+                return false;
+            }
+            int max_pending_ops;
+            if (XrdOuca2x::a2i(m_log, "tpc.max_waiting_transfers_per_queue", val, &max_pending_ops, 1, 1000)) return false;
+            m_request_manager.SetMaxIdleRequests(static_cast<unsigned>(max_pending_ops));
         }
     }
     Config.Close();

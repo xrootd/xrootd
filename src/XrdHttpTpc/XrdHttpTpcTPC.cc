@@ -89,11 +89,10 @@ void CurlDeleter::operator()(CURL *curl)
 {
     if (curl) curl_easy_cleanup(curl);
 }
-
 /******************************************************************************/
 /*           s o c k o p t _ s e t c l o e x e c _ c a l l b a c k            */
 /******************************************************************************/
-  
+
 /**
  * The callback that will be called by libcurl when the socket has been created
  * https://curl.se/libcurl/c/CURLOPT_SOCKOPTFUNCTION.html
@@ -115,8 +114,7 @@ int TPCHandler::sockopt_callback(void *clientp, curl_socket_t curlfd, curlsockty
 /******************************************************************************/
 /*                   o p e n s o c k e t _ c a l l b a c k                    */
 /******************************************************************************/
-  
-  
+
 /**
  * The callback that will be called by libcurl when the socket is about to be
  * opened so we can capture the protocol that will be used.
@@ -158,11 +156,15 @@ int TPCHandler::opensocket_callback(void *clientp,
   rec->isIPv6 = (thePeer.isIPType(XrdNetAddrInfo::IPv6) && !thePeer.isMapped());
 
   std::stringstream connectErrMsg;
+  // startTransfer() is invoked by the data-transfer path before curl runs, so a
+  // probe (HEAD) that shares this handle does not get a firefly.  beginPMarks()
+  // is a no-op until that flag is set and connect() has queued the socket.
   if(!rec->pmarkManager.connect(fd, &(aInfo->addr), aInfo->addrlen, CONNECT_TIMEOUT, connectErrMsg)) {
     // at this point fd has already been closed
     rec->m_log->Emsg(rec->log_prefix.c_str(), "Unable to connect socket: ", connectErrMsg.str().c_str());
     return CURL_SOCKET_BAD;
   }
+  rec->pmarkManager.beginPMarks();
 
   return fd;
 }
@@ -170,10 +172,10 @@ int TPCHandler::opensocket_callback(void *clientp,
 int TPCHandler::closesocket_callback(void *clientp, curl_socket_t fd) {
   TPCLogRecord * rec = (TPCLogRecord *)clientp;
 
-  // Destroy the PMark handle associated to the file descriptor before closing it.
-  // Otherwise, we would lose the socket usage information if the socket is closed before
-  // the PMark handle is closed.
-  rec->pmarkManager.endPmark(fd);
+  // clientp is only used for sockets that cannot outlive rec (HEAD, and
+  // multi-stream transfers that do not use the worker pool).  Pooled data
+  // transfers replace this callback with the worker's closer.
+  if (rec) rec->pmarkManager.endPmark(fd);
 
   return close(fd);
 }
@@ -472,7 +474,8 @@ TPCHandler::TPCHandler(XrdSysError *log, const char *config, XrdOucEnv *myEnv) :
         m_timeout(60),
         m_first_timeout(120),
         m_log(log->logger(), "TPC_"),
-        m_sfs(NULL)
+        m_sfs(NULL),
+        m_request_manager(*myEnv, m_log)
 {
     if (!Configure(config, myEnv)) {
         throw std::runtime_error("Failed to configure the HTTP third-party-copy handler.");
@@ -641,6 +644,41 @@ int TPCHandler::OpenWaitStall(XrdSfsFile &fh, const std::string &resource,
 }
 
 /******************************************************************************/
+/*                         T p c Q u e u e L a b e l                          */
+/******************************************************************************/
+
+// A worker owns one CURLM for its life, and libcurl keeps the TCP connection
+// in that multi handle after a transfer. The next request on the same queue
+// reuses it, so the queue name is the whole link identity: remote endpoint,
+// SciTag, VO, local bind address, and a hash of the credential. A present but
+// invalid SciTag header is 0; that value still marks a flow and gets its own
+// queue. A multi-stream copy keeps its own multi handle. Its HEAD probe still
+// uses this label, so the connection the probe opens stays with this flow.
+static std::string TpcQueueLabel(const XrdHttpExtReq &req, const std::string &remote,
+                                 const std::string &bindIp)
+{
+    QueueKeyInput in;
+    in.url = remote;
+    in.scitag = req.mSciTag;
+    const XrdSecEntity &sec = req.GetSecEntity();
+    if (sec.vorg && *sec.vorg) {
+        in.vorg = sec.vorg;
+    }
+    if (sec.name && *sec.name) {
+        in.x509_name = sec.name;
+    }
+    if (sec.creds && sec.credslen > 0) {
+        in.creds.assign(sec.creds, static_cast<size_t>(sec.credslen));
+    }
+    in.headers.reserve(req.headers.size());
+    for (const auto &header : req.headers) {
+        in.headers.emplace_back(header.first, header.second);
+    }
+    in.bind_ip = bindIp;
+    return MakeQueueKey(in);
+}
+
+/******************************************************************************/
 /*         T P C H a n d l e r : : D e t e r m i n e X f e r S i z e          */
 /******************************************************************************/
 
@@ -650,23 +688,45 @@ int TPCHandler::OpenWaitStall(XrdSfsFile &fh, const std::string &resource,
  * Determine size at remote end.
  */
 int TPCHandler::PerformHEADRequest(CURL *curl, XrdHttpExtReq &req, State &state,
-                                   bool &success, TPCLogRecord &rec, bool shouldReturnErrorToClient) {
+                                   bool &success, TPCLogRecord &rec, const std::string &remote,
+                                   const std::string &bindIp, bool shouldReturnErrorToClient) {
     success = false;
     curl_easy_setopt(curl, CURLOPT_NOBODY, 1);
     // Set a custom timeout of 60 seconds (= CONNECT_TIMEOUT for convenience) for the HEAD request
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, CONNECT_TIMEOUT);
-    // The transfer cannot reuse the HEAD connections, close them once done
-    curl_easy_setopt(curl, CURLOPT_FORBID_REUSE, 1L);
-    CURLcode res;
-    res = curl_easy_perform(curl);
-    //Immediately set the CURLOPT_NOBODY flag to 0 as we anyway
-    //don't want the next curl call to do be a HEAD request
-    curl_easy_setopt(curl, CURLOPT_NOBODY, 0);
-    // Reset the CURLOPT_TIMEOUT to no timeout (default)
+    CURLcode res = static_cast<CURLcode>(-1);
+    // An idle worker may hold a connection the transfer can reuse.  The GET
+    // reuses it when that worker is still the most recently idle one and the
+    // connection is still open.  Another transfer on this queue can claim the
+    // worker first.  Without an idle worker, curl_easy_perform keeps the
+    // connection in its private cache until the handle is cleaned up, which
+    // is after the transfer.  Close that one when the HEAD finishes.
+    TPCRequestManager::TPCRequest probe(TpcQueueLabel(req, remote, bindIp), curl);
+    if (m_request_manager.ProduceIfIdle(probe)) {
+        probe.WaitUntilFinished();
+        if (probe.GetCurlResult() >= 0) {
+            res = static_cast<CURLcode>(probe.GetCurlResult());
+        }
+        // The worker bound the close callback to itself.  Multi-stream
+        // transfers duplicate this handle and replace only the callback data.
+        curl_easy_setopt(curl, CURLOPT_CLOSESOCKETFUNCTION, closesocket_callback);
+        curl_easy_setopt(curl, CURLOPT_CLOSESOCKETDATA, nullptr);
+    }
+    if (res == static_cast<CURLcode>(-1)) {
+        curl_easy_setopt(curl, CURLOPT_FORBID_REUSE, 1L);
+        res = curl_easy_perform(curl);
+    }
+    // The GET or PUT that follows reuses this easy handle.  Clear the options
+    // that belong only to the HEAD, including a byte range or method a caller
+    // might have set, so they cannot leak into the transfer.
+    curl_easy_setopt(curl, CURLOPT_NOBODY, 0L);
     curl_easy_setopt(curl, CURLOPT_TIMEOUT, 0L);
-    // Multi-stream transfers duplicate this handle and rely on connection reuse
     curl_easy_setopt(curl, CURLOPT_FORBID_REUSE, 0L);
-    curl_easy_setopt(curl, CURLOPT_FAILONERROR, true);
+    curl_easy_setopt(curl, CURLOPT_FRESH_CONNECT, 0L);
+    curl_easy_setopt(curl, CURLOPT_RANGE, static_cast<char *>(nullptr));
+    curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, static_cast<char *>(nullptr));
+    // Multi-stream transfers duplicate this handle and rely on connection reuse
+    curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
 
     std::stringstream ss;
 
@@ -716,25 +776,25 @@ int TPCHandler::PerformHEADRequest(CURL *curl, XrdHttpExtReq &req, State &state,
     return 0;
 }
 
-int TPCHandler::GetRemoteFileInfoTPCPull(CURL *curl, XrdHttpExtReq &req, uint64_t &contentLength, std::map<std::string,std::string> & reprDigest, bool & success, TPCLogRecord &rec) {
+int TPCHandler::GetRemoteFileInfoTPCPull(CURL *curl, XrdHttpExtReq &req, uint64_t &contentLength, std::map<std::string,std::string> & reprDigest, bool & success, TPCLogRecord &rec, const std::string &remote, const std::string &bindIp) {
     State state(curl,req.tpcForwardCreds);
     //Don't forget to copy the headers of the client's request before doing the HEAD call. Otherwise, if there is a need for authentication,
     //it will fail
     state.SetupHeadersForHEAD(req);
     int result;
     //In case we cannot get the file HEAD request, we return the error to the client
-    if ((result = PerformHEADRequest(curl, req, state, success, rec)) || !success) {
+    if ((result = PerformHEADRequest(curl, req, state, success, rec, remote, bindIp)) || !success) {
         return result;
     }
     contentLength = state.GetContentLength();
     reprDigest = state.GetReprDigest();
     return result;
 }
-  
+
 /******************************************************************************/
 /*            T P C H a n d l e r : : S e n d P e r f M a r k e r             */
 /******************************************************************************/
-  
+
 int TPCHandler::SendPerfMarker(XrdHttpExtReq &req, TPCLogRecord &rec, TPC::State &state) {
     std::stringstream ss;
     const std::string crlf = "\n";
@@ -806,38 +866,38 @@ int TPCHandler::SendPerfMarker(XrdHttpExtReq &req, TPCLogRecord &rec, std::vecto
 /******************************************************************************/
 /*        T P C H a n d l e r : : R u n C u r l W i t h U p d a t e s         */
 /******************************************************************************/
-  
-int TPCHandler::RunCurlWithUpdates(CURL *curl, XrdHttpExtReq &req, State &state,
-    TPCLogRecord &rec)
-{
-    // Create the multi-handle and add in the current transfer to it.
-    CURLM *multi_handle = curl_multi_init();
-    if (!multi_handle) {
-        rec.status = 500;
-        logTransferEvent(LogMask::Error, rec, "CURL_INIT_FAIL",
-            "Failed to initialize a libcurl multi-handle");
-        std::stringstream ss;
-        ss << "Failed to initialize internal server memory";
-        return req.SendSimpleResp(rec.status, NULL, NULL, generateClientErr(ss, rec).c_str(), 0);
+
+int TPCHandler::RunCurlWithUpdates(CURL *curl, XrdHttpExtReq &req, State &state, TPCLogRecord &rec,
+                                   const std::string &remote, const std::string &bindIp) {
+    // A reused connection does not pass through opensocket_callback.  libcurl
+    // calls back before the request is sent so this transfer gets its own
+    // firefly, and the worker emits that firefly without closing the socket.
+    // A redirect response must not leave its socket cached for the rest of
+    // this transfer.  The state closes that hop from its header callback.
+    state.CloseRedirectHops();
+    rec.pmarkManager.startTransfer();
+    XrdHttpTpc::PMarkManager::CurlMarkCtx markCtx{&rec.pmarkManager, curl};
+    if (rec.pmarkManager.isEnabled()) {
+        rec.pmarkManager.armReuseMark(markCtx);
     }
 
-    //curl_easy_setopt(curl, CURLOPT_BUFFERSIZE, 128*1024);
+    TPCRequestManager::TPCRequest request(TpcQueueLabel(req, remote, bindIp), curl);
+    request.SetPMark(&rec.pmarkManager);
 
-    CURLMcode mres;
-    mres = curl_multi_add_handle(multi_handle, curl);
-    if (mres) {
-        rec.status = 500;
+    if (!m_request_manager.Produce(request)) {
         std::stringstream ss;
-        ss << "Failed to add transfer to libcurl multi-handle: HTTP library failure=" << curl_multi_strerror(mres);
-        logTransferEvent(LogMask::Error, rec, "CURL_INIT_FAIL", ss.str());
-        curl_multi_cleanup(multi_handle);
-        return req.SendSimpleResp(rec.status, NULL, NULL, generateClientErr(ss, rec).c_str(), 0);
+        ss << "Unable to accept HTTP-TPC requests because server is too busy.  Try again later";
+        rec.status = 429;
+        logTransferEvent(LogMask::Warning, rec, "QUEUE_FULL", ss.str());
+        return req.SendSimpleResp(rec.status, "Too Many Requests", NULL,
+                                  generateClientErr(ss, rec).c_str(), 0);
     }
 
     // Start response to client prior to the first call to curl_multi_perform
     int retval = req.StartChunkedResp(202, NULL, "Content-Type: text/plain");
     if (retval) {
-        curl_multi_cleanup(multi_handle);
+        request.Cancel();
+        request.WaitUntilFinished();
         logTransferEvent(LogMask::Error, rec, "RESPONSE_FAIL",
             "Failed to send the initial response to the TPC client");
         return retval;
@@ -846,136 +906,71 @@ int TPCHandler::RunCurlWithUpdates(CURL *curl, XrdHttpExtReq &req, State &state,
             "Initial transfer response sent to the TPC client");
     }
 
-    // Transfer loop: use curl to actually run the transfer, but periodically
-    // interrupt things to send back performance updates to the client.
-    int running_handles = 1;
-    time_t last_marker = 0;
     // Track how long it's been since the last time we recorded more bytes being transferred.
     off_t last_advance_bytes = 0;
     time_t last_advance_time = time(NULL);
     time_t transfer_start = last_advance_time;
+    bool marker_failed = false;
+    bool stalled = false;
+    std::string stall_message;
     CURLcode res = static_cast<CURLcode>(-1);
-    do {
-        time_t now = time(NULL);
-        time_t next_marker = last_marker + m_marker_period;
-        if (now >= next_marker) {
-            off_t bytes_xfer = state.BytesTransferred();
-            if (bytes_xfer > last_advance_bytes) {
-                last_advance_bytes = bytes_xfer;
-                last_advance_time = now;
+
+    while (!request.WaitFor(std::chrono::seconds(m_marker_period))) {
+        auto now = time(NULL);
+        off_t bytes_xfer = state.BytesTransferred();
+        if (bytes_xfer > last_advance_bytes) {
+            last_advance_bytes = bytes_xfer;
+            last_advance_time = now;
+        } else if (!request.HasStarted()) {
+            // Still queued.  Do not count wait time as a transfer stall.
+            last_advance_time = now;
+            transfer_start = now;
+        } else if (transfer_start == last_advance_time) {
+            // No bytes yet.  The last queued tick can be up to one marker
+            // period before the worker took the request.
+            time_t started = request.StartedAt();
+            if (started > 0) {
+                last_advance_time = started;
+                transfer_start = started;
             }
-            if (SendPerfMarker(req, rec, state)) {
-                curl_multi_remove_handle(multi_handle, curl);
-                curl_multi_cleanup(multi_handle);
-                logTransferEvent(LogMask::Error, rec, "PERFMARKER_FAIL",
-                    "Failed to send a perf marker to the TPC client");
-                return -1;
-            }
-            int timeout = (transfer_start == last_advance_time) ? m_first_timeout : m_timeout;
-            if (now > last_advance_time + timeout) {
-                const char *log_prefix = rec.log_prefix.c_str();
-                bool tpc_pull = strncmp("Pull", log_prefix, 4) == 0;
-
-                state.SetErrorCode(State::errTimeout);
-                std::stringstream ss;
-                ss << "Transfer failed because no bytes have been "
-                   << (tpc_pull ? "received from the source (pull mode) in "
-                                : "transmitted to the destination (push mode) in ") << timeout << " seconds.";
-                state.SetErrorMessage(ss.str());
-                curl_multi_remove_handle(multi_handle, curl);
-                curl_multi_cleanup(multi_handle);
-                break;
-            }
-            last_marker = now;
         }
-        // The transfer will start after this point, notify the packet marking manager
-        rec.pmarkManager.startTransfer();
-        mres = curl_multi_perform(multi_handle, &running_handles);
-        if (mres == CURLM_CALL_MULTI_PERFORM) {
-            // curl_multi_perform should be called again immediately.  On newer
-            // versions of curl, this is no longer used.
-            continue;
-        } else if (mres != CURLM_OK) {
-            break;
-        } else if (running_handles == 0) {
-            break;
+        state.SetConnectionDescription(request.GetRemoteConnDesc());
+        if (SendPerfMarker(req, rec, state)) {
+            request.Cancel();
+            marker_failed = true;
+            logTransferEvent(LogMask::Error, rec, "PERFMARKER_FAIL", "Failed to send a perf marker to the TPC client");
         }
-
-        rec.pmarkManager.beginPMarks();
-        //printf("There are %d running handles\n", running_handles);
-
-        // Harvest any messages, looking for CURLMSG_DONE.
-        CURLMsg *msg;
-        do {
-            int msgq = 0;
-            msg = curl_multi_info_read(multi_handle, &msgq);
-            if (msg && (msg->msg == CURLMSG_DONE)) {
-                CURL *easy_handle = msg->easy_handle;
-                res = msg->data.result;
-                curl_multi_remove_handle(multi_handle, easy_handle);
-            }
-        } while (msg);
-
-        int64_t max_sleep_time = next_marker - time(NULL);
-        if (max_sleep_time <= 0) {
-            continue;
+        int timeout = (transfer_start == last_advance_time) ? m_first_timeout : m_timeout;
+        if (request.HasStarted() && now > last_advance_time + timeout) {
+            const char *log_prefix = rec.log_prefix.c_str();
+            bool tpc_pull = strncmp("Pull", log_prefix, 4) == 0;
+            request.Cancel();
+            std::stringstream ss;
+            ss << "Transfer failed because no bytes have been "
+               << (tpc_pull ? "received from the source (pull mode) in " : "transmitted to the destination (push mode) in ") << timeout
+               << " seconds.";
+            stalled = true;
+            stall_message = ss.str();
         }
-        int fd_count;
-        mres = curl_multi_wait(multi_handle, NULL, 0, max_sleep_time*1000, &fd_count);
-        if (mres != CURLM_OK) {
-            break;
-        }
-    } while (running_handles);
-
-    if (mres != CURLM_OK) {
-        std::stringstream ss;
-        ss << "Internal libcurl multi-handle error: HTTP library failure=" << curl_multi_strerror(mres);
-        logTransferEvent(LogMask::Error, rec, "TRANSFER_CURL_ERROR", ss.str());
-
-        curl_multi_remove_handle(multi_handle, curl);
-        curl_multi_cleanup(multi_handle);
-
-        if ((retval = req.ChunkResp(generateClientErr(ss, rec).c_str(), 0))) {
-            logTransferEvent(LogMask::Error, rec, "RESPONSE_FAIL",
-                "Failed to send error message to the TPC client");
-            return retval;
-        }
-        return req.ChunkResp(NULL, 0);
     }
-
-    // Harvest any messages, looking for CURLMSG_DONE.
-    CURLMsg *msg;
-    do {
-        int msgq = 0;
-        msg = curl_multi_info_read(multi_handle, &msgq);
-        if (msg && (msg->msg == CURLMSG_DONE)) {
-            CURL *easy_handle = msg->easy_handle;
-            res = msg->data.result;
-            curl_multi_remove_handle(multi_handle, easy_handle);
-        }
-    } while (msg);
-
-    if (!state.GetErrorCode() && res == static_cast<CURLcode>(-1)) { // No transfers returned?!?
-        curl_multi_remove_handle(multi_handle, curl);
-        curl_multi_cleanup(multi_handle);
-        std::stringstream ss;
-        ss << "Internal state error in libcurl";
-        logTransferEvent(LogMask::Error, rec, "TRANSFER_CURL_ERROR", ss.str());
-
-        if ((retval = req.ChunkResp(generateClientErr(ss, rec).c_str(), 0))) {
-            logTransferEvent(LogMask::Error, rec, "RESPONSE_FAIL",
-                "Failed to send error message to the TPC client");
-            return retval;
-        }
-        return req.ChunkResp(NULL, 0);
+    if (marker_failed) {
+        return -1;
     }
-    curl_multi_cleanup(multi_handle);
+    if (request.GetCurlResult() >= 0) {
+        res = static_cast<CURLcode>(request.GetCurlResult());
+    }
 
     // The transfer is over at this point: any error recorded so far - a failed
     // write to the local filesystem or the stall detector having fired - is the
-    // reason why the transfer failed.  Flushing and closing the destination file
-    // below may fail as well but, as such a failure is usually a consequence of
-    // the transfer failure, it must not be reported instead of it.
+    // reason why the transfer failed.  The stall text is applied only after the
+    // worker has finished, and only when the worker did not already record an
+    // error.  Flushing and closing the destination file below may fail as well
+    // but, as such a failure is usually a consequence of the transfer failure,
+    // it must not be reported instead of it.
+    if (stalled && !state.GetErrorCode()) {
+        state.SetErrorCode(State::errTimeout);
+        state.SetErrorMessage(stall_message);
+    }
     const int transferErrorCode = state.GetErrorCode();
     std::string transferErrorMsg = state.GetErrorMessage();
 
@@ -1039,7 +1034,7 @@ int TPCHandler::RunCurlWithUpdates(CURL *curl, XrdHttpExtReq &req, State &state,
         logTransferEvent(LogMask::Error, rec, "TRANSFER_FAIL", ss2.str());
         ss2 << finalizeErrorSuffix;
         ss << generateClientErr(ss2, rec);
-    } else if (res != CURLE_OK) {
+    } else if (res != static_cast<CURLcode>(-1) && res != CURLE_OK) {
         std::stringstream ss2;
         ss2 << "Internal transfer failure";
         std::stringstream ss3;
@@ -1047,6 +1042,14 @@ int TPCHandler::RunCurlWithUpdates(CURL *curl, XrdHttpExtReq &req, State &state,
         logTransferEvent(LogMask::Error, rec, "TRANSFER_FAIL", ss3.str());
         ss2 << finalizeErrorSuffix;
         ss << generateClientErr(ss2, rec, res);
+    } else if (res == static_cast<CURLcode>(-1)) {
+        std::stringstream ss2;
+        std::string msg = request.GetMessage();
+        if (msg.empty()) {msg = "Internal transfer failure";}
+        ss2 << msg;
+        logTransferEvent(LogMask::Error, rec, "TRANSFER_FAIL", ss2.str());
+        ss2 << finalizeErrorSuffix;
+        ss << generateClientErr(ss2, rec);
     } else if (!finalizeErrorMsg.empty()) {
         // Nothing else went wrong: the flush/close failure is the reason of the failure.
         std::stringstream ss2;
@@ -1108,9 +1111,13 @@ int TPCHandler::ProcessPushReq(const std::string & resource, XrdHttpExtReq &req)
 #endif
     curl_easy_setopt(curl, CURLOPT_OPENSOCKETFUNCTION, opensocket_callback);
     curl_easy_setopt(curl, CURLOPT_OPENSOCKETDATA, &rec);
+    // CLOSESOCKETDATA is not &rec: libcurl copies it onto the connection, which
+    // the worker may cache after this stack frame is gone.  The worker installs
+    // its own closer before the data transfer; HEAD uses close-only.
     curl_easy_setopt(curl, CURLOPT_CLOSESOCKETFUNCTION, closesocket_callback);
+    curl_easy_setopt(curl, CURLOPT_CLOSESOCKETDATA, nullptr);
     curl_easy_setopt(curl, CURLOPT_SOCKOPTFUNCTION, sockopt_callback);
-    curl_easy_setopt(curl, CURLOPT_CLOSESOCKETDATA, &rec);
+    curl_easy_setopt(curl, CURLOPT_SOCKOPTDATA, &rec);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, CONNECT_TIMEOUT);
 
     auto query_header = XrdOucTUtils::caseInsensitiveFind(req.headers,"xrd-http-fullresource");
@@ -1167,7 +1174,7 @@ int TPCHandler::ProcessPushReq(const std::string & resource, XrdHttpExtReq &req)
     State state(0, stream, curl, true, req.tpcForwardCreds);
     state.SetupHeaders(req);
 
-    return RunCurlWithUpdates(curl, req, state, rec);
+    return RunCurlWithUpdates(curl, req, state, rec, resource, "");
 }
 
 /******************************************************************************/
@@ -1205,6 +1212,10 @@ int TPCHandler::ProcessPullReq(const std::string &resource, XrdHttpExtReq &req) 
     // The above requires the server to utilize the same IP, that was used to
     // start the TPC, for the resolution of the given TPC instead of
     // using any of the IPs available.
+    // The queue key includes this address, so the HEAD probe and the transfer
+    // share a worker only when they bind the same local IP.  An empty string
+    // means libcurl picks the address, and those transfers share as well.
+    std::string bindIp;
     if (m_fixed_route) {
         char ip[64];
         char ipType = 0;
@@ -1218,7 +1229,8 @@ int TPCHandler::ProcessPullReq(const std::string &resource, XrdHttpExtReq &req) 
             logTransferEvent(LogMask::Error, rec, "FIXED_ROUTE_ERR", "Failed to determine local address of incoming fixed route request");
         } else {
             logTransferEvent(LogMask::Info, rec, "LOCAL IP", ip);
-            curl_easy_setopt(curl, CURLOPT_INTERFACE, ip);
+            bindIp = ip;
+            curl_easy_setopt(curl, CURLOPT_INTERFACE, bindIp.c_str());
         }
     }
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1);
@@ -1234,10 +1246,13 @@ int TPCHandler::ProcessPullReq(const std::string &resource, XrdHttpExtReq &req) 
 #endif
     curl_easy_setopt(curl, CURLOPT_OPENSOCKETFUNCTION, opensocket_callback);
     curl_easy_setopt(curl, CURLOPT_OPENSOCKETDATA, &rec);
-    curl_easy_setopt(curl, CURLOPT_SOCKOPTFUNCTION, sockopt_callback);
-    curl_easy_setopt(curl, CURLOPT_SOCKOPTDATA , &rec);
+    // CLOSESOCKETDATA is not &rec: libcurl copies it onto the connection, which
+    // the worker may cache after this stack frame is gone.  The worker installs
+    // its own closer before the data transfer; HEAD uses close-only.
     curl_easy_setopt(curl, CURLOPT_CLOSESOCKETFUNCTION, closesocket_callback);
-    curl_easy_setopt(curl, CURLOPT_CLOSESOCKETDATA, &rec);
+    curl_easy_setopt(curl, CURLOPT_CLOSESOCKETDATA, nullptr);
+    curl_easy_setopt(curl, CURLOPT_SOCKOPTFUNCTION, sockopt_callback);
+    curl_easy_setopt(curl, CURLOPT_SOCKOPTDATA, &rec);
     curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, CONNECT_TIMEOUT);
     std::unique_ptr<XrdSfsFile> fh(m_sfs->newFile(name, m_monid++));
     if (!fh.get()) {
@@ -1294,7 +1309,7 @@ int TPCHandler::ProcessPullReq(const std::string &resource, XrdHttpExtReq &req) 
         bool success = false;
         bool mismatchDigests = false;
         std::map<std::string,std::string> sourceFileReprDigest;
-        GetRemoteFileInfoTPCPull(curl, req, sourceFileContentLength, sourceFileReprDigest, success, rec);
+        GetRemoteFileInfoTPCPull(curl, req, sourceFileContentLength, sourceFileReprDigest, success, rec, resource, bindIp);
         if(success) {
             //In the case we cannot get the information from the source server (offline or other error)
             //we just don't add the file information to the opaque of the local file to open
@@ -1335,10 +1350,10 @@ int TPCHandler::ProcessPullReq(const std::string &resource, XrdHttpExtReq &req) 
     if (streams > 1) {
         return RunCurlWithStreams(req, state, streams, rec);
     } else {
-        // Single request: close each connection once done so the redirector
-        // connection does not stay idle for the whole transfer
-        curl_easy_setopt(curl, CURLOPT_FORBID_REUSE, 1L);
-        return RunCurlWithUpdates(curl, req, state, rec);
+        // The worker keeps the data connection after the transfer. Its cache
+        // holds one connection, so the redirector socket does not stay open
+        // beside it.
+        return RunCurlWithUpdates(curl, req, state, rec, resource, bindIp);
     }
 }
 

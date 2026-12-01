@@ -12,6 +12,7 @@
 
 #include "XrdTls/XrdTlsTempCA.hh"
 #include "XrdHttpTpcPMarkManager.hh"
+#include "XrdHttpTpcPool.hh"
 
 #include <curl/curl.h>
 #include <openssl/ssl.h>
@@ -62,7 +63,6 @@ private:
     static int opensocket_callback(void *clientp,
                                    curlsocktype purpose,
                                    struct curl_sockaddr *address);
-
     static int closesocket_callback(void *clientp, curl_socket_t fd);
     static int ssl_ctx_callback(CURL *curl, void *ssl_ctx, void *clientp);
     static int verify_callback(int preverify_ok, X509_STORE_CTX* ctx);
@@ -128,9 +128,10 @@ private:
                       const std::string &authz);
 
     int PerformHEADRequest(CURL *curl, XrdHttpExtReq &req, TPC::State &state,
-                           bool &success, TPCLogRecord &rec, bool shouldReturnErrorToClient = true);
+                           bool &success, TPCLogRecord &rec, const std::string &remote,
+                           const std::string &bindIp, bool shouldReturnErrorToClient = true);
 
-    int GetRemoteFileInfoTPCPull(CURL *curl, XrdHttpExtReq &req, uint64_t & contentLength, std::map<std::string,std::string> & reprDigest, bool & success, TPCLogRecord &rec);
+    int GetRemoteFileInfoTPCPull(CURL *curl, XrdHttpExtReq &req, uint64_t & contentLength, std::map<std::string,std::string> & reprDigest, bool & success, TPCLogRecord &rec, const std::string &remote, const std::string &bindIp);
 
     // Send a 'performance marker' back to the TPC client, informing it of our
     // progress.  The TPC client will use this information to determine whether
@@ -142,7 +143,8 @@ private:
 
     // Perform the libcurl transfer, periodically sending back chunked updates.
     int RunCurlWithUpdates(CURL *curl, XrdHttpExtReq &req, TPC::State &state,
-                           TPCLogRecord &rec);
+                           TPCLogRecord &rec, const std::string &remote,
+                           const std::string &bindIp);
 
     // Experimental multi-stream version of RunCurlWithUpdates
     int RunCurlWithStreams(XrdHttpExtReq &req, TPC::State &state,
@@ -202,6 +204,7 @@ private:
     XrdSfsFileSystem *m_sfs;
     XrdXrootdXPath *m_exports{nullptr}; // The exported paths of the xrootd protocol
     std::shared_ptr<XrdTlsTempCA> m_ca_file;
+    TPCRequestManager m_request_manager; // Manager of the request & worker pools for executing TPC transfers
 
     // 16 buffers of a block (16 MB) for each stream. Each stream transfers one
     // block at a time, and waits one round trip between its blocks. The blocks
