@@ -2,6 +2,7 @@
 add_bats_tests(bigfiles.bats PROPERTIES TIMEOUT 600)
 
 add_bats_tests(connections.bats)
+add_bats_tests(deny-local.bats)
 add_bats_tests(redirector.bats)
 add_bats_tests(export-boundary.bats)
 add_bats_tests(https.bats)

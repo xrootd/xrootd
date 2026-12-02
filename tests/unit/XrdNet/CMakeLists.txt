@@ -1,6 +1,7 @@
 add_unit_tests(
   SOURCES
     XrdNetAddr.cc
+    XrdNetAddrInfo.cc
     XrdNetIdentity.cc
     XrdNetMsg.cc
   LIBRARIES
