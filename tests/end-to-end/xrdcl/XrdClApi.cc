@@ -1010,6 +1010,9 @@ int SocketTransfer( const std::vector<std::string> &args )
 class HandShakeReader : public SocketHandler
 {
   public:
+    // The poller calls this for each new socket under its lock, while it can
+    // already give the events of the sockets before. Event() calls the poller
+    // under pMutex, thus this must not take pMutex.
     void Initialize( Poller *poller ) override { pPoller = poller; }
 
     void Event( uint8_t type, Socket *socket ) override
@@ -1035,7 +1038,7 @@ class HandShakeReader : public SocketHandler
       if( data.size() == HandShakeResponseSize || eof || ( type & ReadTimeOut ) )
       {
         pFinished[socket] = true;
-        pPoller->EnableReadNotification( socket, false );
+        pPoller.load()->EnableReadNotification( socket, false );
         ++pDone;
         pDoneCV.notify_all();
       }
@@ -1052,7 +1055,7 @@ class HandShakeReader : public SocketHandler
 
   private:
     std::map<Socket*, bool>  pFinished;
-    Poller                  *pPoller = nullptr;
+    std::atomic<Poller*>     pPoller{ nullptr };
     std::mutex               pMutex;
     std::condition_variable  pDoneCV;
     size_t                   pDone = 0;
