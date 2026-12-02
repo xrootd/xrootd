@@ -33,6 +33,7 @@ add_library(XrdClHttpObj OBJECT
   XrdClHttpTokenFileParser.cc XrdClHttpTokenFileParser.hh
   XrdClHttpUtil.cc           XrdClHttpUtil.hh
                            XrdClHttpVerb.hh
+  XrdClHttpFork.hh
   XrdClHttpWorker.hh
 )
 

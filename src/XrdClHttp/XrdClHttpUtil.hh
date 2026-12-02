@@ -216,6 +216,9 @@ public:
     void Expire();
 
     void Shutdown();
+    // In the child of a fork, make the condition variables new, which the
+    // workers of the parent wait for (see ResetInForkChild()).
+    void ResetInForkChild();
     // Cleanup all idle handles in current thread.
     void ReleaseHandles();
 

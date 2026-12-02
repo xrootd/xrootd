@@ -33,6 +33,8 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include <sys/types.h>
+
 typedef void CURL;
 
 namespace XrdCl {
@@ -114,6 +116,10 @@ private:
     bool m_start_complete{false};
     // The worker's thread object
     std::thread m_self_tid;
+    // The process which started the worker's thread
+    pid_t m_pid{0};
+    // The process which started the workers
+    static inline std::atomic<pid_t> m_workers_pid{0};
 
     // Monitoring statistics
     struct OpStats {

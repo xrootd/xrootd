@@ -30,6 +30,8 @@
 #include <string>
 #include <thread>
 #include <unordered_map>
+
+#include <sys/types.h>
  
  namespace XrdClHttp {
  
@@ -193,6 +195,8 @@ private:
     static bool m_shutdown_requested;
     // The cache expire thread
     static std::thread m_expire_tid;
+    // The process which started the cache expire thread
+    static inline std::atomic<pid_t> m_expire_pid{0};
     // shutdown trigger
     static struct shutdown_s {
       ~shutdown_s() { Shutdown(); }

@@ -24,11 +24,13 @@
 #include "XrdCl/XrdClEnv.hh"
 #include "XrdCl/XrdClPlugInInterface.hh"
 
+#include <atomic>
 #include <condition_variable>
 #include <map>
 #include <memory>
 #include <mutex>
 #include <string>
+#include <sys/types.h>
 #include <time.h>
 #include <thread>
 #include <vector>
@@ -94,6 +96,8 @@ private:
     static std::mutex m_shutdown_lock;
     // The background thread
     static std::thread m_monitor_tid;
+    // The process which started the background thread
+    static inline std::atomic<pid_t> m_monitor_pid{0};
     // Condition variable managing the requested shutdown of the background thread.
     static std::condition_variable m_shutdown_requested_cv;
     // Flag indicating that a shutdown was requested.

@@ -20,6 +20,7 @@
 
 #include "XrdClHttpFactory.hh"
 #include "XrdClHttpFile.hh"
+#include "XrdClHttpFork.hh"
 #include "XrdClHttpFilesystem.hh"
 #include "XrdClHttpUtil.hh"
 #include "XrdClHttpOps.hh"
@@ -215,6 +216,7 @@ Factory::Initialize()
 
         std::thread t([this]{Monitor();});
         m_monitor_tid = std::move(t);
+        m_monitor_pid = getpid();
 
         m_initialized = true;
     });
@@ -342,6 +344,12 @@ Factory::SetupX509() {
 void
 Factory::Shutdown()
 {
+    if (ReleaseInForkChild(m_monitor_tid, m_monitor_pid)) {
+        ResetInForkChild(m_shutdown_requested_cv);
+        if (m_queue)
+            m_queue->ResetInForkChild();
+        return;
+    }
     {
         std::unique_lock lock(m_shutdown_lock);
         m_shutdown_requested = true;

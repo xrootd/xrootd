@@ -19,6 +19,7 @@
 /******************************************************************************/
 
 #include "XrdClHttpOptionsCache.hh"
+#include "XrdClHttpFork.hh"
 
 #include <curl/curl.h>
 
@@ -40,6 +41,7 @@ XrdClHttp::VerbsCache & XrdClHttp::VerbsCache::Instance() {
         std::call_once(m_expiry_launch, [] {
             std::thread t(VerbsCache::ExpireThread);
             m_expire_tid = std::move(t);
+            m_expire_pid = getpid();
         });
     }
     return g_cache;
@@ -79,6 +81,10 @@ void XrdClHttp::VerbsCache::Expire(std::chrono::steady_clock::time_point now)
 void
 XrdClHttp::VerbsCache::Shutdown()
 {
+    if (ReleaseInForkChild(m_expire_tid, m_expire_pid)) {
+        ResetInForkChild(m_shutdown_requested_cv);
+        return;
+    }
     {
        std::unique_lock lock(m_shutdown_lock);
        m_shutdown_requested = true;

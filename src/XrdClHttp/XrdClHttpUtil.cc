@@ -19,6 +19,7 @@
 /******************************************************************************/
 
 #include "XrdClHttpFile.hh"
+#include "XrdClHttpFork.hh"
 #include "XrdClHttpOps.hh"
 #include "XrdClHttpOptionsCache.hh"
 #include "XrdClHttpUtil.hh"
@@ -1210,6 +1211,8 @@ CurlWorker::Start(std::unique_ptr<XrdClHttp::CurlWorker> self, std::thread tid)
         std::unique_lock lock(m_workers_mutex);
         m_workers.emplace_back(std::move(self));
         m_self_tid = std::move(tid);
+        m_pid = getpid();
+        m_workers_pid = m_pid;
     }
     std::unique_lock lock(m_start_lock);
     m_start_complete = true;
@@ -1857,8 +1860,17 @@ CurlWorker::Run() {
 }
 
 void
+HandlerQueue::ResetInForkChild()
+{
+    XrdClHttp::ResetInForkChild(m_consumer_cv);
+    XrdClHttp::ResetInForkChild(m_producer_cv);
+}
+
+void
 CurlWorker::Shutdown()
 {
+    if (ReleaseInForkChild(m_self_tid, m_pid))
+        return;
     m_queue->Shutdown();
     if (m_shutdown_pipe_w == -1) {
         m_logger->Debug(kLogXrdClHttp, "Curl worker shutdown prior to launch of thread");
@@ -1881,6 +1893,14 @@ CurlWorker::Shutdown()
 void
 CurlWorker::ShutdownAll()
 {
+    // In the child of a fork, the workers run only in the parent, and their
+    // lock can be a copy which a thread of the parent held
+    pid_t starter = m_workers_pid;
+    if (starter != 0 && starter != getpid()) {
+        for (auto &worker : m_workers)
+            ReleaseInForkChild(worker->m_self_tid, worker->m_pid);
+        return;
+    }
     std::unique_lock lock(m_workers_mutex);
     for (auto &worker : m_workers) {
         worker->Shutdown();
