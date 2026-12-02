@@ -121,9 +121,21 @@ class RedirectorRegistry
   public:
 
     //----------------------------------------------------------------------------
-    //! Returns reference to the single instance.
+    //! Returns reference to the single instance, which exists from
+    //! DefaultEnv::Initialize() to DefaultEnv::Finalize().
     //----------------------------------------------------------------------------
     static RedirectorRegistry& Instance();
+
+    //----------------------------------------------------------------------------
+    //! Make the single instance (DefaultEnv::Initialize())
+    //----------------------------------------------------------------------------
+    static void Create();
+
+    //----------------------------------------------------------------------------
+    //! Delete the single instance (DefaultEnv::Finalize(), after the stop of the
+    //! threads of the client)
+    //----------------------------------------------------------------------------
+    static void Destroy();
 
     //----------------------------------------------------------------------------
     //! Destructor

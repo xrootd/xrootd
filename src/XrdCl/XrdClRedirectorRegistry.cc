@@ -15,6 +15,21 @@
 
 #include <arpa/inet.h>
 
+#include <atomic>
+
+namespace
+{
+  //----------------------------------------------------------------------------
+  // The registry. The first metalink open uses it, which can be after the
+  // start of the client threads. A static object made then would be destroyed
+  // before the exit handler stops the threads, which still use it, for
+  // example for a kXR_wait response. Thus, DefaultEnv owns the registry, and
+  // deletes it in Finalize(), after the stop. The destructor of a File after
+  // Finalize() does not use it (see ~FileStateHandler()).
+  //----------------------------------------------------------------------------
+  std::atomic<XrdCl::RedirectorRegistry*> sRegistry{ nullptr };
+}
+
 namespace XrdCl
 {
 
@@ -29,8 +44,17 @@ void RedirectJob::Run( void* )
 
 RedirectorRegistry& RedirectorRegistry::Instance()
 {
-  static RedirectorRegistry redirector;
-  return redirector;
+  return *sRegistry.load( std::memory_order_acquire );
+}
+
+void RedirectorRegistry::Create()
+{
+  sRegistry.store( new RedirectorRegistry(), std::memory_order_release );
+}
+
+void RedirectorRegistry::Destroy()
+{
+  delete sRegistry.exchange( nullptr );
 }
 
 RedirectorRegistry::~RedirectorRegistry()

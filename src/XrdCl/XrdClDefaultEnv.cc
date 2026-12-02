@@ -21,6 +21,7 @@
 #include "XrdCl/XrdClConstants.hh"
 #include "XrdCl/XrdClPostMaster.hh"
 #include "XrdCl/XrdClStopAtExit.hh"
+#include "XrdCl/XrdClRedirectorRegistry.hh"
 #include "XrdCl/XrdClLog.hh"
 #include "XrdCl/XrdClForkHandler.hh"
 #include "XrdCl/XrdClFileTimer.hh"
@@ -839,6 +840,12 @@ namespace XrdCl
     sFileTimer     = new FileTimer();
     sPlugInManager = new PlugInManager();
 
+    //--------------------------------------------------------------------------
+    // The registry which the threads of the client use. Finalize() deletes
+    // it after the stop of the threads.
+    //--------------------------------------------------------------------------
+    RedirectorRegistry::Create();
+
     sPlugInManager->ProcessEnvironmentSettings();
     sForkHandler->RegisterFileTimer( sFileTimer );
 
@@ -918,6 +925,8 @@ namespace XrdCl
 
     delete sEnv;
     sEnv = 0;
+
+    RedirectorRegistry::Destroy();
 
     delete sLog;
     sLog = 0;
