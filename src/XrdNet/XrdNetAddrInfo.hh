@@ -146,7 +146,11 @@ enum IPType {IPv4 = AF_INET, IPv6 = AF_INET6, IPuX = AF_UNIX};
 bool        isIPType(IPType ipType) const {return IP.Addr.sa_family == ipType;}
 
 //------------------------------------------------------------------------------
-//! Indicate whether or not our address is local.
+//! Indicate whether or not our address is local. A local address is a
+//! loopback or link-local address, an address that is not of the IP families,
+//! or an address of 0.0.0.0/8 or the unspecified address ::, because a
+//! connection to it goes to the local host. The IPv4 addresses mapped to IPv6
+//! have the same result as the IPv4 address.
 //!
 //! @return True:    This address is     local.
 //!         False:   This address is not local.

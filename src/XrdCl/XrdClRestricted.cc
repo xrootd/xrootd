@@ -70,32 +70,13 @@ namespace XrdCl::Restricted
   }
 
   //----------------------------------------------------------------------------
-  // XrdNetAddrInfo::isLocal() gives the loopback and link-local addresses, and
-  // the addresses which are not IP. Add the unspecified addresses, also as
-  // IPv4 addresses mapped to IPv6.
+  // XrdNetAddrInfo::isLocal() gives the same addresses
   //----------------------------------------------------------------------------
   bool IsLocalAddress( const XrdNetAddr &addr )
   {
     // isLocal() is not const. The copy constructor sets all the members,
     // unlike the constructor from a pointer.
     XrdNetAddr copy( addr );
-    if( copy.isLocal() ) return true;
-
-    const sockaddr *sa = copy.SockAddr();
-    if( sa->sa_family == AF_INET )
-    {
-      const unsigned char *ip = reinterpret_cast<const unsigned char*>(
-        &reinterpret_cast<const sockaddr_in*>( sa )->sin_addr.s_addr );
-      return ip[0] == 0;
-    }
-
-    if( sa->sa_family == AF_INET6 )
-    {
-      const in6_addr &ip = reinterpret_cast<const sockaddr_in6*>( sa )->sin6_addr;
-      if( IN6_IS_ADDR_UNSPECIFIED( &ip ) ) return true;
-      return IN6_IS_ADDR_V4MAPPED( &ip ) && ip.s6_addr[12] == 0;
-    }
-
-    return false;
+    return copy.isLocal();
   }
 }
