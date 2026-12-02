@@ -13,7 +13,7 @@ setup_file() {
     require_plugin libXrdHttp
     cd "$BATS_FILE_TMPDIR"
 
-    start_server http.cfg tls.cfg
+    start_server http.cfg tls.cfg checksum.cfg
 
     printf '0123456789' > "$SERVER_DATA/file"
     mkdir "$SERVER_DATA/dir"
@@ -77,6 +77,22 @@ exchange() {
 connection_header() {
     tr -d '\r' < "$BATS_TEST_TMPDIR/responses" |
         grep -ai '^Connection:' | tail -n 1 | cut -d' ' -f2-
+}
+
+# The header lines of the first response which do not end with CRLF
+bare_lf_lines() {
+    awk '/^\r?$/ { exit } !/\r$/ { print }' "$BATS_TEST_TMPDIR/responses"
+}
+
+# RFC 9112 section 2.1: each header line ends with CRLF
+
+@test "RFC 9112 2.1: the header lines of a multi-range response with a digest end with CRLF" {
+    request GET /file 'Range: bytes=0-3,6-7\r\nWant-Digest: adler32\r\nConnection: close\r\n'
+    run -0 exchange "$SERVER_PORT"
+    assert_output $'206\nclosed'
+    grep -aq '^Digest: adler32=' "$BATS_TEST_TMPDIR/responses"
+    run -0 bare_lf_lines
+    assert_output ''
 }
 
 # RFC 9112 section 9.6: a server which receives "close" MUST close the

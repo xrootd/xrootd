@@ -2040,7 +2040,7 @@ XrdHttpReq::ReturnGetHeaders() {
   cnt += buildPartialHdrEnd((char *) "123456").size();
   std::string header = "Content-Type: multipart/byteranges; boundary=123456";
   if (!m_digest_header.empty()) {
-    header += "\n";
+    header += "\r\n";
     header += m_digest_header;
   }
   if (fileflags & kXR_cachersp) {
