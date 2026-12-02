@@ -1978,6 +1978,10 @@ XrdHttpReq::ReturnGetHeaders() {
       }
     addAgeHeader(responseHeader);
   }
+  if (!responseHeader.empty()) {
+    responseHeader += "\r\n";
+  }
+  addAcceptRangesHeader(responseHeader);
 
   const XrdHttpReadRangeHandler::UserRangeList &uranges = readRangeHandler.ListResolvedRanges();
   if (uranges.empty() && readRangeHandler.getError()) {
@@ -1990,9 +1994,9 @@ XrdHttpReq::ReturnGetHeaders() {
     TRACEI(REQ, "Sending full file: " << filesize);
     if (m_transfer_encoding_chunked && m_trailer_headers) {
       setTransferStatusHeader(responseHeader);
-      prot->StartChunkedResp(200, NULL, responseHeader.empty() ? NULL : responseHeader.c_str(), -1, keepalive);
+      prot->StartChunkedResp(200, NULL, responseHeader.c_str(), -1, keepalive);
     } else {
-      prot->SendSimpleResp(200, NULL, responseHeader.empty() ? NULL : responseHeader.c_str(), NULL, filesize, keepalive);
+      prot->SendSimpleResp(200, NULL, responseHeader.c_str(), NULL, filesize, keepalive);
     }
     return 0;
   }
@@ -2010,16 +2014,14 @@ XrdHttpReq::ReturnGetHeaders() {
     std::string header = "Content-Range: bytes ";
     sprintf(buf, "%lld-%lld/%lld", (long long int)uranges[0].start, (long long int)uranges[0].end, filesize);
     header += buf;
-    if (!responseHeader.empty()) {
-      header += "\r\n";
-      header += responseHeader.c_str();
-    }
+    header += "\r\n";
+    header += responseHeader;
 
     if (m_transfer_encoding_chunked && m_trailer_headers) {
       setTransferStatusHeader(header);
-      prot->StartChunkedResp(206, NULL, header.empty() ? nullptr : header.c_str(), -1, keepalive);
+      prot->StartChunkedResp(206, NULL, header.c_str(), -1, keepalive);
     } else {
-      prot->SendSimpleResp(206, NULL, header.empty() ? nullptr : header.c_str(), NULL, cnt, keepalive);
+      prot->SendSimpleResp(206, NULL, header.c_str(), NULL, cnt, keepalive);
     }
     return 0;
   }
@@ -2042,11 +2044,11 @@ XrdHttpReq::ReturnGetHeaders() {
     header += m_digest_header;
   }
   if (fileflags & kXR_cachersp) {
-    if (!header.empty()) {
-      header += "\r\n";
-    }
+    header += "\r\n";
     addAgeHeader(header);
   }
+  header += "\r\n";
+  addAcceptRangesHeader(header);
 
   if (m_transfer_encoding_chunked && m_trailer_headers) {
     setTransferStatusHeader(header);
@@ -2140,9 +2142,10 @@ int XrdHttpReq::PostProcessHTTPReq(bool final_) {
             }
 
             addETagHeader(response_headers);
-            response_headers += "\r\n";
-
-            response_headers += "Accept-Ranges: bytes";
+            if (!(fileflags & kXR_isDir)) {
+              response_headers += "\r\n";
+              addAcceptRangesHeader(response_headers);
+            }
             prot->SendSimpleResp(200, NULL, response_headers.c_str(), NULL, filesize, keepalive);
             return keepalive ? 1 : -1;
           }
@@ -2159,12 +2162,12 @@ int XrdHttpReq::PostProcessHTTPReq(bool final_) {
           if (-1 == response) {
                 return -1;
           }
-          if (!response_headers.empty()) {response_headers += "\r\n";}
           if (fileflags & kXR_cachersp) {
+            if (!response_headers.empty()) {response_headers += "\r\n";}
             addAgeHeader(response_headers);
-            response_headers += "\r\n";
           }
-          response_headers += "Accept-Ranges: bytes";
+          if (!response_headers.empty()) {response_headers += "\r\n";}
+          addAcceptRangesHeader(response_headers);
           prot->SendSimpleResp(200, NULL, response_headers.c_str(), NULL, filesize, keepalive);
           return keepalive ? 1 : -1;
         } else {
@@ -2753,6 +2756,10 @@ void XrdHttpReq::addAgeHeader(std::string &headers) {
 
 void XrdHttpReq::addETagHeader(std::string &headers) {
   headers += std::string("Etag: \"") + std::to_string(etagval) + "\"";
+}
+
+void XrdHttpReq::addAcceptRangesHeader(std::string &headers) {
+  headers += "Accept-Ranges: bytes";
 }
 
 void XrdHttpReq::reset() {
