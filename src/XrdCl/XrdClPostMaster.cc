@@ -36,9 +36,12 @@
 
 #include <unordered_set>
 
+#include <unistd.h>
+
 namespace XrdCl
 {
-  std::atomic<bool> gStoppedAtExit{ false };
+  std::atomic<bool>  gStoppedAtExit{ false };
+  std::atomic<pid_t> gStartPid{ 0 };
 
   struct ConnErrJob : public Job
   {
@@ -216,6 +219,7 @@ namespace XrdCl
     }
 
     pImpl->pRunning = true;
+    gStartPid       = getpid();
     return true;
   }
 

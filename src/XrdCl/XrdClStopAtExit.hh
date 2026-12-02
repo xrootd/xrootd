@@ -25,6 +25,7 @@
 // This header is not installed.
 
 #include <atomic>
+#include <sys/types.h>
 
 namespace XrdCl
 {
@@ -34,6 +35,13 @@ namespace XrdCl
   //! for example of an exit handler of the program which runs later.
   //----------------------------------------------------------------------------
   extern std::atomic<bool> gStoppedAtExit;
+
+  //----------------------------------------------------------------------------
+  //! The process which started the client threads last. The child of a fork
+  //! without the fork handler has a copy of the post master of its parent,
+  //! but not the client threads. Thus, at exit, it does not stop the threads.
+  //----------------------------------------------------------------------------
+  extern std::atomic<pid_t> gStartPid;
 }
 
 #endif // __XRD_CL_STOP_AT_EXIT_HH__

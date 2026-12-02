@@ -574,9 +574,18 @@ namespace XrdCl
   //----------------------------------------------------------------------------
   void DefaultEnv::StopAtExit()
   {
-    gStoppedAtExit = true;
     PostMaster *postMaster = AtomicGet( sPostMaster );
-    if( postMaster )
+
+    //--------------------------------------------------------------------------
+    // The child of a fork without the fork handler has a copy of the post
+    // master of its parent, but not its threads. Thus, it has no threads to
+    // stop: a stop of the threads of the parent aborted the child (see also
+    // Finalize()).
+    //--------------------------------------------------------------------------
+    bool ownThreads = !postMaster || gStartPid.load() == getpid();
+
+    gStoppedAtExit = true;
+    if( postMaster && ownThreads )
       postMaster->Stop();
   }
 
@@ -845,13 +854,19 @@ namespace XrdCl
   //----------------------------------------------------------------------------
   void DefaultEnv::Finalize()
   {
-    if( sPostMaster )
+    //--------------------------------------------------------------------------
+    // In the child of a fork without the fork handler, the post master is a
+    // copy of the one of the parent, without its threads. Its sockets and its
+    // poll set are the ones of the parent: a removal of a socket from the
+    // poll set also removes it for the parent. Thus, leave it as it is.
+    //--------------------------------------------------------------------------
+    if( sPostMaster && gStartPid.load() == getpid() )
     {
       sPostMaster->Stop();
       sPostMaster->Finalize();
       delete sPostMaster;
-      sPostMaster = 0;
     }
+    sPostMaster = 0;
 
     delete sTransportManager;
     sTransportManager = 0;
