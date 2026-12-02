@@ -955,6 +955,13 @@ namespace XrdCl
                               MessageSendParams               &params )
     {
       Log *log = DefaultEnv::GetLog();
+
+      //------------------------------------------------------------------------
+      // Start the post master before the lock of the file system, see
+      // FileStateHandler::OpenImpl()
+      //------------------------------------------------------------------------
+      DefaultEnv::GetPostMaster();
+
       XrdSysMutexHelper scopedLock( fs->pMutex );
 
       log->Dump( FileSystemMsg, "[%p@%s] Sending %s", (void*)fs.get(),

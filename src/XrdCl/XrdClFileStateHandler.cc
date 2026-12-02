@@ -810,6 +810,14 @@ namespace XrdCl
                                        ResponseHandler                   *handler,
                                        time_t                             timeout )
   {
+    //--------------------------------------------------------------------------
+    // Start the post master before the lock of the file. The fork handler
+    // takes the lock of the start of the post master before the locks of the
+    // files, thus the start must not run under the lock of a file. Later
+    // requests of the file find the post master without a lock.
+    //--------------------------------------------------------------------------
+    DefaultEnv::GetPostMaster();
+
     XrdSysMutexHelper scopedLock( self->pMutex );
 
     //--------------------------------------------------------------------------

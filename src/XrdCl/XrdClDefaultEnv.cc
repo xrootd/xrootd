@@ -52,6 +52,24 @@
 
 XrdVERSIONINFO( XrdCl, client );
 
+namespace
+{
+  //----------------------------------------------------------------------------
+  // The lock of the start of the post master. The fork handler takes it before
+  // all its other locks, thus a fork waits until a start which runs in another
+  // thread is complete, and the fork handler then stops the new threads. The
+  // client never starts the post master while it holds the lock of a File or
+  // of a FileSystem, which the fork handler takes later (see
+  // FileStateHandler::OpenImpl()). Initialize() makes this mutex, for the
+  // reason of InitMutex().
+  //----------------------------------------------------------------------------
+  XrdSysMutex &PostMasterMutex()
+  {
+    static XrdSysMutex mutex;
+    return mutex;
+  }
+}
+
 //------------------------------------------------------------------------------
 // Forking functions
 //------------------------------------------------------------------------------
@@ -76,7 +94,10 @@ extern "C"
     int runForkHandler = DefaultRunForkHandler;
     env->GetInt( "RunForkHandler", runForkHandler );
     if( runForkHandler )
+    {
+      PostMasterMutex().Lock();
       forkHandler->Prepare();
+    }
   }
 
   //----------------------------------------------------------------------------
@@ -101,6 +122,7 @@ extern "C"
     {
       log->SetPid(pid);
       forkHandler->Parent();
+      PostMasterMutex().UnLock();
     }
   }
 
@@ -128,6 +150,7 @@ extern "C"
     {
       log->SetPid(pid);
       forkHandler->Child();
+      PostMasterMutex().UnLock();
     }
   }
 }
@@ -513,7 +536,7 @@ namespace XrdCl
 
     if( unlikely( !postMaster ) )
     {
-      XrdSysMutexHelper scopedLock( InitMutex() );
+      XrdSysMutexHelper scopedLock( PostMasterMutex() );
       postMaster = AtomicGet(sPostMaster);
 
       if( postMaster )
@@ -807,6 +830,7 @@ namespace XrdCl
   void DefaultEnv::Initialize()
   {
     InitMutex(); // see InitMutex()
+    PostMasterMutex(); // see PostMasterMutex()
     sLog           = new Log();
     SetUpLog();
 
