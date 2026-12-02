@@ -123,8 +123,17 @@ XCpSrc::~XCpSrc()
 
 int XCpSrc::Start()
 {
+  //----------------------------------------------------------------------------
+  // The thread deletes this source at its end, and nothing joins it, thus it
+  // starts detached. After a start, this object can already be deleted.
+  //----------------------------------------------------------------------------
   pRunning = true;
-  int rc = pthread_create( &pThread, 0, Run, this );
+  pthread_t      tid;
+  pthread_attr_t attr;
+  pthread_attr_init( &attr );
+  pthread_attr_setdetachstate( &attr, PTHREAD_CREATE_DETACHED );
+  int rc = pthread_create( &tid, &attr, Run, this );
+  pthread_attr_destroy( &attr );
   if( rc ) pRunning = false;
   return rc;
 }
