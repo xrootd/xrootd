@@ -210,6 +210,9 @@ private:
   // See XrdXrootdProtocol::StatGen() for the full definition of etag value.
   void addETagHeader(std::string & headers);
 
+  // Set the Accept-Ranges header, for a file: a GET of it takes byte ranges
+  void addAcceptRangesHeader(std::string & headers);
+
   /**
    * Convenient function to prepare the checksum query to the bridge
    * @param outCksum the checksum that will be requested
