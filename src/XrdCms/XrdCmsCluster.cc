@@ -1612,8 +1612,8 @@ int XrdCmsCluster::SelNode(XrdCmsSelect &Sel, SMask_t pmask, SMask_t amask)
         {if (mask)
             {nP = (Config.sched_RR || (Sel.Opts & XrdCmsSelect::UseRef)
                 ?  SelbyRef(mask,selR)
-                :  Config.sched_LoadR == 0 ? SelbyLoad(pmask,selR)
-                                           : SelbyLoadR(pmask, selR));
+                :  Config.sched_LoadR == 0 ? SelbyLoad(mask,selR)
+                                           : SelbyLoadR(mask, selR));
              if (nP || (selR.nPick && selR.delay)
              ||  NodeCnt < Config.SUPCount) break;
             }
