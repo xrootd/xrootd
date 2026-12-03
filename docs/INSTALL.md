@@ -64,6 +64,37 @@ dnf install \
     zlib-devel
 ```
 
+#### RPM-based distributions: openSUSE
+
+On openSUSE, all dependencies are available, except for the Macaroons plugin,
+because the `libmacaroons` library is not packaged. The `isa-l` library is
+available as a package, so the bundled copy does not need to be built.
+
+```sh
+zypper install \
+    cmake \
+    diffutils \
+    file \
+    fuse-devel \
+    gcc-c++ \
+    git \
+    isa-l-devel \
+    krb5-devel \
+    libcurl-devel \
+    libopenssl-devel \
+    libuuid-devel \
+    libxml2-devel \
+    make \
+    pkg-config \
+    python3-devel \
+    python3-setuptools \
+    readline-devel \
+    scitokens-cpp-devel \
+    systemd-devel \
+    voms-devel \
+    zlib-devel
+```
+
 #### DEB-based distrubutions: Debian 11, Ubuntu 22.04
 
 On Debian 11 and Ubuntu 22.04, all necessary dependencies are available in the

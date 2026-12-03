@@ -394,6 +394,12 @@ it needs `clang-tidy`:
 dnf install clang clang-tools-extra valgrind
 ```
 
+On openSUSE, install the same dependencies with:
+
+```sh
+zypper install clang clang-tools gcovr valgrind
+```
+
 For coverage, install `gcov` (part of `gcc`) and `gcovr` 6.0 or later
 (optional). `test.cmake` gives a value to the option
 `--gcov-ignore-parse-errors`, and older versions of `gcovr` do not accept it.
