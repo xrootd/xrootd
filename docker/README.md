@@ -22,7 +22,8 @@ for debugging if needed.
 
 On RHEL 8 and 9, and their derivatives, install `podman` with
 `dnf groupinstall 'Container Management'`. On Debian and Ubuntu, install it
-with `apt install podman`. To make sure that `podman` works, start a busybox
+with `apt install podman`. On SLES and openSUSE, install it with
+`zypper install podman`. To make sure that `podman` works, start a busybox
 image:
 
 ```sh
