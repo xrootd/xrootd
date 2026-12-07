@@ -403,7 +403,7 @@ int XrdCryptosslX509Crl::LoadCache()
 
    // Number of revocations
    nrevoked = sk_X509_REVOKED_num(rsk);
-   DEBUG(nrevoked << "certificates have been revoked");
+   DEBUG(nrevoked << " certificates have been revoked");
    if (nrevoked <= 0) {
       DEBUG("no valid certificate has been revoked - nothing to do");
       return 0;
