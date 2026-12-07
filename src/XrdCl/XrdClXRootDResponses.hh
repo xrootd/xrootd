@@ -27,6 +27,7 @@
 
 #include <string>
 #include <vector>
+#include <limits>
 #include <list>
 #include <ctime>
 #include <tuple>
@@ -559,7 +560,8 @@ namespace XrdCl
         time_t modTime = time;
         tm t;
         // gmtime_r() fails for a time whose year does not fit in an int
-        if( !gmtime_r( &modTime, &t ) )
+        if( ( time > std::numeric_limits<time_t>::max() ) ||
+            !gmtime_r( &modTime, &t ) )
           return std::to_string( time );
         strftime( ts, sizeof( ts ), "%F %T", &t );
         return ts;

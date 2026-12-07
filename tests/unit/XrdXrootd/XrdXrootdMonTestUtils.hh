@@ -65,9 +65,11 @@ public:
     // A large receive buffer, so that no datagram is lost, and a short
     // timeout, so that Drain() stops when no more datagrams arrive.
     int rcvbuf = 4 * 1024 * 1024;
-    setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
+    if (setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf)) != 0)
+      return false;
     timeval tv = {0, 200 * 1000};
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv)) != 0)
+      return false;
     return true;
   }
 
