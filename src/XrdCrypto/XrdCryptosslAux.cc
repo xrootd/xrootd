@@ -486,7 +486,7 @@ int XrdCryptosslX509ParseFile(FILE *fcer,
       if (c) {
          chain->PushBack(c);
          nci++;
-         DEBUG("certificate for '"<<c->Subject()<<"'added to the chain - ord: "<<chain->Size());
+         DEBUG("certificate for '"<<c->Subject()<<"' added to the chain - ord: "<<chain->Size());
       } else {
          DEBUG("could not create certificate: memory exhausted?");
          fclose(fcer);
