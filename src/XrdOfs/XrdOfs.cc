@@ -2279,31 +2279,28 @@ int XrdOfs::prepare(      XrdSfsPrep       &pargs,      // In
    XrdOucTList *tp = pargs.paths;
    int retc;
 
-// Keep any connection mapping intact when this request returns, including an
-// early authorization failure. The prepare handler may use the final path's
-// mapping while it is running.
+// Keep the final path's verified identity available to the prepare handler
+// during this call. Restore the login identity on return, even on failure.
 //
-   struct RequestNameRestore
+   struct LoginIdentityRestore
           {const XrdSecEntity *entity;
-           std::string name;
-           RequestNameRestore(const XrdSecEntity *client) : entity(client)
-              {if (entity) entity->eaAPI->Get("request.name", name);}
-          ~RequestNameRestore()
-              {if (entity) entity->eaAPI->Add("request.name", name, true);}
-          } restoreName(prepAuth ? client : nullptr);
+           ~LoginIdentityRestore()
+              {if (entity) XrdSecEntityXtra::ResetRequestIdentity(*entity);}
+          } restoreIdentity{prepAuth && tp ? client : nullptr};
 
-// Run through the paths to make sure client can read each one unless we aren't
-// supposed to apply authorization.
+// Keep the historical read requirement for sites using OFS authorization.
+// A prepare plugin can opt out and apply operation-specific stage or poll
+// privileges itself.
 //
    if (prepAuth)
       {XrdOucTList *opaque = pargs.oinfo;
        while(tp)
            {XrdOucEnv pathEnv(opaque ? opaque->text : nullptr, 0, client);
 
-// An authorizer may publish a mapped name for one path. As in rename(), reset
-// it before each check so that another path cannot inherit that authorization.
+// Each path has its own opaque credentials. As in rename(), start each check
+// with the connection's login identity.
 //
-            if (client) client->eaAPI->Add("request.name", "", true);
+            if (client) XrdSecEntityXtra::ResetRequestIdentity(*client);
             AUTHORIZE(client,&pathEnv,AOP_Read,"prepare",tp->text,out_error);
             tp = tp->next;
             if (opaque) opaque = opaque->next;

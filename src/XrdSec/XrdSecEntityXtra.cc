@@ -64,7 +64,7 @@ namespace
 {
 // The attributes of the identity that a token module maps for one request
 //
-const char *const requestKeys[] = {"request.name", "token.subject"};
+const char *const requestKeys[] = {"request.name", "token.subject", "token.issuer"};
 }
 
 void XrdSecEntityXtra::SaveLogin()
