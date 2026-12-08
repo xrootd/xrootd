@@ -241,7 +241,7 @@ same GPI mock, with polling adapted for asynchronous completion.
 ```
 cmake -S . -B build -DENABLE_TESTS=ON -DENABLE_SERVER_TESTS=ON
 cmake --build build -j4
-ctest --test-dir build -R '^integration[.]XrdOfs[.]' --output-on-failure
+ctest --test-dir build -R '^(integration[.]XrdOfs[.]|end-to-end[.]http[.]tape-prepare$)' --output-on-failure
 ctest --test-dir build -R '^end-to-end[.]xrdclhttp[.]tape$' --output-on-failure
 ```
 

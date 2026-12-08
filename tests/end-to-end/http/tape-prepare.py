@@ -14,7 +14,6 @@ import signal
 import socket
 import subprocess
 import sys
-import tempfile
 import time
 import unittest
 
@@ -22,14 +21,16 @@ from mock_tape import atomic_json
 
 BUILD = Path(sys.argv.pop(1)).resolve()
 AUTH = Path(sys.argv.pop(1)).resolve()
-SOURCE = Path(__file__).resolve().parent
+HANDLER = Path(sys.argv.pop(1)).resolve()
+ROOT = Path(sys.argv.pop(1))
+ADMIN = Path(sys.argv.pop(1))
+MOCK = Path(os.environ['TAPE_PREPARE_FIXTURES']) / 'mock_tape.py'
 
 
 class Integration(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.directory = tempfile.TemporaryDirectory(prefix='xrd-prep-int-')
-        cls.root = Path(cls.directory.name)
+        cls.root = ROOT
         cls.tape = cls.root / 'tape'
         for name in ('archive', 'disk', 'registry'):
             (cls.tape / name).mkdir(parents=True)
@@ -58,13 +59,12 @@ class Integration(unittest.TestCase):
         backend = (
             'ofs.preplib libXrdOfsPrepGPI.so '
             '-admit stage,query,cancel,evict -cgi -maxfiles 48 -maxresp 1m '
-            f'-run {SOURCE}/mock_tape.py'
+            f'-run {MOCK}'
         )
         persistence = (
             'ofs.preplib ++ libXrdOfsPrepPersist.so '
             f'{cls.tape}/registry prepare-test replay-safe'
         )
-        handler = BUILD / 'lib/libXrdOfsPrepTestHttpHandler.so'
         cls.config = cls.root / 'xrootd.cfg'
         cls.config.write_text(f"""
 xrd.port {cls.port}
@@ -73,8 +73,8 @@ xrd.network nodnr
 xrd.allow host 127.0.0.1
 http.httpsmode disable
 http.header2cgi Authorization authz
-all.adminpath {cls.root}/admin
-all.pidpath {cls.root}/admin
+all.adminpath {ADMIN}
+all.pidpath {cls.root}
 all.sitename prepare-test
 all.export /
 oss.localroot {cls.tape}/disk
@@ -85,8 +85,8 @@ ofs.authorize 1
 ofs.authlib {AUTH}
 {backend}
 {persistence}
-http.exthandler legacy +notls {handler}
-http.exthandler overflow +notls {handler} bridge
+http.exthandler legacy +notls {HANDLER}
+http.exthandler overflow +notls {HANDLER} bridge
 http.exthandler xrdhttptapeapi +notls libXrdHttpTapeApi.so
 """)
         cls.process = None
@@ -176,7 +176,6 @@ http.exthandler xrdhttptapeapi +notls libXrdHttpTapeApi.so
         cls.stop()
         cls.dump_log()
         cls.log.close()
-        cls.directory.cleanup()
 
     def request(
         self,

@@ -20,6 +20,24 @@ add_bats_tests(range.bats)
 add_bats_tests(smuggling.bats)
 add_bats_tests(trailers.bats)
 
+if(TARGET XrdHttpTapeApi-${PLUGIN_VERSION} AND TARGET XrdOfsPrepPersist-${PLUGIN_VERSION})
+  find_package(Python3 COMPONENTS Interpreter)
+  if(Python3_Interpreter_FOUND)
+    add_library(XrdOfsPrepTestAuth MODULE TapePrepareAuth.cc)
+    target_link_libraries(XrdOfsPrepTestAuth PRIVATE XrdUtils)
+    add_library(XrdOfsPrepTestHttpHandler MODULE TapePrepareHandler.cc)
+    target_link_libraries(XrdOfsPrepTestHttpHandler PRIVATE XrdHttpUtils)
+
+    add_bats_tests(tape-prepare.bats)
+    set_property(TEST end-to-end.http.tape-prepare APPEND PROPERTY ENVIRONMENT
+      "TAPE_PREPARE_PYTHON=${Python3_EXECUTABLE}"
+      "TAPE_PREPARE_FIXTURES=${PROJECT_SOURCE_DIR}/tests/integration/XrdOfs/prepare"
+      "TAPE_PREPARE_AUTH=$<TARGET_FILE:XrdOfsPrepTestAuth>"
+      "TAPE_PREPARE_HANDLER=$<TARGET_FILE:XrdOfsPrepTestHttpHandler>")
+    set_tests_properties(end-to-end.http.tape-prepare PROPERTIES TIMEOUT 120)
+  endif()
+endif()
+
 # The tests of the client use the XrdClHttp plugin, which only exists when
 # libcurl was found
 if(TARGET XrdClHttpObj)

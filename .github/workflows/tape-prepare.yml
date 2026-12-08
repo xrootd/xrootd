@@ -47,7 +47,7 @@ jobs:
       - name: Test prepare and Tape REST
         run: >-
           ctest --test-dir build
-          -R '^(unit[.]XrdOuc[.]XrdOucBuffPool[.]|unit[.]XrdHttpTapeApi[.]|integration[.]XrdOfs[.]|end-to-end[.]authz[.]prepare$)'
+          -R '^(unit[.]XrdOuc[.]XrdOucBuffPool[.]|unit[.]XrdHttpTapeApi[.]|integration[.]XrdOfs[.]|end-to-end[.]authz[.]prepare$|end-to-end[.]http[.]tape-prepare$)'
           --output-on-failure --no-tests=error -j2
       - name: Check installed prepare SDK and package ownership
         run: |
