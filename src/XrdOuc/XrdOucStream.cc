@@ -48,8 +48,10 @@
 #include <process.h>
 #endif // WIN32
 
+#include <algorithm>
 #include <set>
 #include <string>
+#include <thread>
 
 #include "XrdOuc/XrdOucEnv.hh"
 #include "XrdOuc/XrdOucNSWalk.hh"
@@ -387,21 +389,60 @@ int XrdOucStream::Drain()
 }
 
 /******************************************************************************/
-/*                                  W a i t                                   */
+/*                             C l o s e I n p u t                            */
 /******************************************************************************/
 
-int XrdOucStream::Wait()
+void XrdOucStream::CloseInput()
 {
-    if (FE >= 0 && FE != FD) {close(FE); FE = -1;}
+    if (FE >= 0 && FE != FD) close(FE);
+    FE = -1;
+}
+
+/******************************************************************************/
+/*                              W a i t U n t i l                             */
+/******************************************************************************/
+
+int XrdOucStream::WaitUntil(std::chrono::steady_clock::time_point deadline)
+{
     if (child <= 0) return 0;
 
 #ifndef WIN32
-    int status, rc;
-    do {rc = waitpid(child, &status, 0);} while (rc < 0 && errno == EINTR);
-    child = 0;
-    return rc < 0 ? -errno : status;
+    using Clock = std::chrono::steady_clock;
+    while (true)
+       {int status;
+        const pid_t rc = waitpid(child, &status, WNOHANG);
+        if (rc > 0) {child = 0; return status;}
+        if (rc < 0 && errno != EINTR)
+           {const int error = errno;
+            if (error == ECHILD) child = 0;
+            return -error;
+           }
+
+        const auto now = Clock::now();
+        if (now >= deadline) return -ETIMEDOUT;
+        if (!rc)
+           std::this_thread::sleep_until(std::min(deadline, now + std::chrono::milliseconds(10)));
+       }
 #else
     return -ENOTSUP;
+#endif
+}
+
+/******************************************************************************/
+/*                              T e r m i n a t e                             */
+/******************************************************************************/
+
+pid_t XrdOucStream::Terminate()
+{
+#ifndef WIN32
+    const pid_t pid = child;
+    child = 0;
+    if (pid <= 0) return 0;
+    if (kill(-pid, SIGKILL) && errno == ESRCH) kill(pid, SIGKILL);
+    return pid;
+#else
+    Drain();
+    return 0;
 #endif
 }
 

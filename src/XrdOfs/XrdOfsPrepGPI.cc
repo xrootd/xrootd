@@ -1,5 +1,6 @@
 
 #include <string>
+#include <utility>
 #include <vector>
 #include <memory>
 #include <chrono>
@@ -10,6 +11,8 @@
 #endif
 
 #include <stdio.h>
+#include <poll.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "Xrd/XrdJob.hh"
@@ -131,6 +134,8 @@ std::mutex       qryMutex;
 static QueryCondition qryCond;
 int              qryAllow = 8;   // Protected by qryMutex
 static int       qryMaxWT = 33;  // Maximum query admission wait (seconds)
+static const int defaultRunWait = 60;
+static int       runWait = defaultRunWait; // Maximum helper execution time (seconds)
 #ifdef XRD_PREP_GPI_TESTING
 int              qryWait = 0;
 void WakeQueryWaitersForTest() {qryCond.Broadcast();}
@@ -215,7 +220,8 @@ public:
 
 void      DoIt() override;
 
-int       Run(PrepRequest &req, char *bP=0, int bL=0);
+void      Run(PrepRequest &req) {Run(req, nullptr, 0);}
+int       Run(PrepRequest &req, char *bP, int bL);
 
 void      Sched(PrepRequest *rP) {reqP = rP;
                                   schedP->Schedule(this);
@@ -230,8 +236,10 @@ static PrepGRun *Q;
 
 private:
 
+using Clock = std::chrono::steady_clock;
+
 int       Capture(PrepRequest &req, XrdOucStream &cmd, char *bP, int bL,
-                  bool &atEOF);
+                  Clock::time_point deadline);
 void      makeArgs(PrepRequest &req, const char *argVec[]);
 
 PrepRequest *reqP = nullptr;
@@ -239,6 +247,25 @@ XrdOucProg  &prepProg;
 };
 
 PrepGRun *PrepGRun::Q = 0;
+
+// A killed child can still be in the kernel. Reap it without holding a
+// prepare worker or query slot while the kernel releases it.
+class PrepChildReaper : public XrdJob
+{
+public:
+   explicit PrepChildReaper(pid_t pid) : child(pid) {}
+
+   void DoIt() override
+   {
+      const pid_t rc = waitpid(child, nullptr, WNOHANG);
+      if (!rc || (rc < 0 && errno == EINTR))
+         schedP->Schedule(this, time(nullptr) + 1);
+      else delete this;
+   }
+
+private:
+   pid_t child;
+};
 }
 
 /******************************************************************************/
@@ -248,7 +275,7 @@ PrepGRun *PrepGRun::Q = 0;
 namespace XrdOfsPrepGPIReal
 {
 int PrepGRun::Capture(PrepRequest &req, XrdOucStream &cmd, char *bP, int bL,
-                      bool &atEOF)
+                      Clock::time_point deadline)
 {
    EPNAME("Capture");
    static const int bReserve = 40;
@@ -260,7 +287,7 @@ int PrepGRun::Capture(PrepRequest &req, XrdOucStream &cmd, char *bP, int bL,
       {char ib[512];
        eLog->Emsg("PrepGRun","Prep exec for",req.Info(ib,sizeof(ib)),
                              "failed; invalid buffer size or stream.");
-       return -1;
+       return -EINVAL;
       }
 
 // Keep the historical reserved tail in query response buffers.
@@ -294,16 +321,25 @@ int PrepGRun::Capture(PrepRequest &req, XrdOucStream &cmd, char *bP, int bL,
 // rest so the child can finish, and trace any discarded query output.
 //
    while (true)
-      {const bool capture = captured < capacity;
+      {const auto remaining = deadline - Clock::now();
+       if (remaining <= Clock::duration::zero()) return -ETIMEDOUT;
+       const auto wait = std::chrono::ceil<std::chrono::milliseconds>(remaining);
+       pollfd output{fd, POLLIN, 0};
+       const int ready = poll(&output, 1, static_cast<int>(wait.count()));
+       if (!ready) return -ETIMEDOUT;
+       if (ready < 0)
+          {if (errno == EINTR) continue;
+           return -errno;
+          }
+       if (!(output.revents & (POLLIN | POLLHUP))) return -EIO;
+
+       const bool capture = captured < capacity;
        char *dest = capture ? bP + captured : drainBuf;
        const size_t available = capture ? capacity - captured : sizeof(drainBuf);
        const ssize_t n = read(fd, dest, available);
        if (n < 0)
           {if (errno == EINTR) continue;
-           char ib[512];
-           eLog->Emsg("PrepGRun","Prep exec for",req.Info(ib,sizeof(ib)),
-                                 "failed; read error.");
-           return -1;
+           return -errno;
           }
        if (n == 0) break;
 
@@ -315,7 +351,6 @@ int PrepGRun::Capture(PrepRequest &req, XrdOucStream &cmd, char *bP, int bL,
                   }
        traceOutput(dest, n);
       }
-   atEOF = true;
    if (!traceLine.empty()) flushTrace();
 
    if (!bP) return 0;
@@ -323,7 +358,7 @@ int PrepGRun::Capture(PrepRequest &req, XrdOucStream &cmd, char *bP, int bL,
 // Fail rather than returning a partial response as successful.
 //
    DEBUG(req.tID, "captured " << captured << " bytes of output" << (isTrunc ? " (truncated)" : ""));
-   if (isTrunc) return -1;
+   if (isTrunc) return -EOVERFLOW;
 
 // Append the terminator after the payload and include it in the wire length.
 // Raw capture does not insert a newline to replace.
@@ -403,7 +438,7 @@ int PrepGRun::Run(PrepRequest &req, char *bP, int bL)
 {
    EPNAME("Run");
    XrdOucStream cmd;
-   int rc, bytes = 0;
+   int bytes = 0;
 
 // Allocate a arg vector of appropriate size
 //
@@ -420,32 +455,48 @@ int PrepGRun::Run(PrepRequest &req, char *bP, int bL)
 
 // Invoke the program
 //
-   rc = prepProg.Run(&cmd, argVec, n, req.envVec);
+   const auto deadline = Clock::now() + std::chrono::seconds(runWait);
+   int rc = prepProg.Run(&cmd, argVec, n, req.envVec);
 
 // Drain or capture any output
 //
    if (!rc)
-      {if (Debug)
-          {DEBUG(req.tID, req.reqName<<' '<<req.reqID<<" output:");}
-       bool atEOF = false;
-       bytes = Capture(req, cmd, bP, bL, atEOF);
-       if (atEOF) rc = prepProg.WaitDone(cmd);
-          else {prepProg.RunDone(cmd);
-                rc = -1;
-               }
+      {DEBUG(req.tID, req.reqName<<' '<<req.reqID<<" output:");
+       // GPI sends data in argv and the environment. Close the child's stdin
+       // before reading stdout so a helper waiting for input can see EOF.
+       cmd.CloseInput();
+       bytes = Capture(req, cmd, bP, bL, deadline);
+       if (bytes >= 0 || bytes == -EOVERFLOW)
+          {const int status = cmd.WaitUntil(deadline);
+           if (status < 0) rc = status;
+              else if (WIFSIGNALED(status))
+                      {eLog->Emsg("PrepGRun", "Prepare helper killed by signal",
+                                  std::to_string(WTERMSIG(status)).c_str());
+                       rc = -ECANCELED;
+                      }
+              else if (WIFEXITED(status) && WEXITSTATUS(status))
+                      {eLog->Emsg("PrepGRun", "Prepare helper exited with status",
+                                  std::to_string(WEXITSTATUS(status)).c_str());
+                       rc = -ECANCELED;
+                      }
+              else if (bytes < 0) rc = bytes;
+          }
+          else rc = bytes;
       }
 
 // Document unsuccessful end
 //
    if (rc)
       {char ib[512];
-       eLog->Emsg("PrepGRun","Prep exec for",req.Info(ib,sizeof(ib)),"failed.");
+       const pid_t child = cmd.Terminate();
+       if (child > 0) (new PrepChildReaper(child))->DoIt();
+       eLog->Emsg("PrepGRun", -rc, "execute prepare helper for", req.Info(ib,sizeof(ib)));
       }
+   cmd.Close();
 
 // Return the error, success or number of bytes
 //
-   if (rc) return -1;
-   return (bP ? bytes : 0);
+   return rc ? rc : bytes;
 }
 }
 
@@ -830,12 +881,12 @@ int PrepGPI::query(      XrdSfsPrep      &pargs,
 
 // Run the query.
 //
-   *bP = 0;
    rc = qryRunner.Run(*request, bP, bL);
 
 // See if this ended in an error
 //
-   if (rc <= 0) return RetErr(eInfo, ECANCELED, "query", "request");
+   if (rc <= 0) return RetErr(eInfo, rc == -ETIMEDOUT ? ETIMEDOUT : ECANCELED,
+                              "query", "request");
 
 // Return response
 //
@@ -995,7 +1046,7 @@ XrdOfsPrepare *XrdOfsgetPrepare(XrdOfsgetPrepareArguments)
        return 0;
       }
    XrdSysError *eLog = eDest;
-   int qryAllow = 8, qryMaxWT = 33, maxFiles = 48;
+   int qryAllow = 8, qryMaxWT = 33, runWait = defaultRunWait, maxFiles = 48;
    int maxResp = XrdOucEI::Max_Error_Len;
    char okReq = 0;
    bool addCGI = false, usePFN = false, Debug = false;
@@ -1087,6 +1138,14 @@ XrdOfsPrepare *XrdOfsgetPrepare(XrdOfsgetPrepareArguments)
                   if (XrdOuca2x::a2i(*eLog, "PrepPGI -qrywait", tokP,
                                             &qryMaxWT, 1, 600)) return 0;
                  }
+         else if (Token == "-runwait")
+                 {if (!(tokP = gpiConf.GetToken()) || *tokP == '-')
+                     {eLog->Emsg("PrepGPI", "-runwait argument not specified.");
+                      return 0;
+                     }
+                  if (XrdOuca2x::a2i(*eLog, "PrepGPI -runwait", tokP,
+                                           &runWait, 1, 3600)) return 0;
+                 }
          else if (Token == "-pfn")   usePFN = true;
          else if (Token == "-run")
                  {if (!(tokP = gpiConf.GetToken()) || *tokP == '-')
@@ -1131,6 +1190,7 @@ XrdOfsPrepare *XrdOfsgetPrepare(XrdOfsgetPrepareArguments)
    schedP = scheduler;
    XrdOfsPrepGPIReal::qryAllow = qryAllow;
    XrdOfsPrepGPIReal::qryMaxWT = qryMaxWT;
+   XrdOfsPrepGPIReal::runWait = runWait;
    XrdOfsPrepGPIReal::maxFiles = maxFiles;
    XrdOfsPrepGPIReal::maxResp = maxResp;
    XrdOfsPrepGPIReal::okReq = okReq;

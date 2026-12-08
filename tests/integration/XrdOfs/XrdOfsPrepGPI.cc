@@ -413,6 +413,42 @@ TEST_F(XrdOfsPrepGPITest, QueryWaitsForExitAfterStdoutCloses) {
   EXPECT_EQ(result.output, "completed\n");
 }
 
+class QueryRunDeadlineTest : public XrdOfsPrepGPITest,
+                             public ::testing::WithParamInterface<const char *> {};
+
+TEST_P(QueryRunDeadlineTest, ReleasesSlotAtExecutionDeadline) {
+  const auto parms = "-admit query -maxquery 1 -runwait 1 -run " + scriptPath;
+  ASSERT_NE(makePrepare(parms.c_str()), nullptr);
+
+  auto query = startQuery(GetParam());
+  ASSERT_TRUE(waitForStarted());
+  ASSERT_EQ(query.wait_for(std::chrono::seconds(5)), std::future_status::ready);
+  const auto result = query.get();
+  EXPECT_EQ(result.rc, SFS_ERROR);
+  EXPECT_EQ(result.error, ETIMEDOUT);
+
+  auto next = startQuery("NEXT_QUERY");
+  ASSERT_EQ(next.wait_for(std::chrono::seconds(5)), std::future_status::ready);
+  EXPECT_EQ(next.get().rc, SFS_DATA);
+}
+
+INSTANTIATE_TEST_SUITE_P(, QueryRunDeadlineTest,
+                        ::testing::Values("BLOCKED_QUERY", "EARLY_EOF"));
+
+TEST_F(XrdOfsPrepGPITest, HelperReceivesEndOfInputBeforeOutputIsRead) {
+  std::ofstream(scriptPath) << "#!/bin/sh\n"
+                            "if read line; then exit 1; fi\n"
+                            "printf 'input closed\\n'\n";
+  const auto parms = "-admit query -runwait 2 -run " + scriptPath;
+  auto *prep = makePrepare(parms.c_str());
+  ASSERT_NE(prep, nullptr);
+
+  TestPrepArgs args("WAIT_FOR_INPUT", Prep_QUERY, {});
+  XrdOucErrInfo info;
+  ASSERT_EQ(prep->query(args.prep, info), SFS_DATA);
+  EXPECT_STREQ(info.getErrText(), "input closed\n");
+}
+
 TEST_F(XrdOfsPrepGPITest, QueryUsesConfiguredNonPowerOfTwoBuffer) {
   std::ofstream(scriptPath) << "#!/bin/sh\ncat '" << scriptPath << ".response'\n";
   const std::string payload(2500, 'x');
@@ -753,6 +789,17 @@ TEST_F(XrdOfsPrepGPITest, QueryWaitOptionRejectsInvalidValues) {
     EXPECT_EQ(makePrepare(parms.c_str()), nullptr);
   }
   const auto parms = "-admit query -qrywait 600 -run " + scriptPath;
+  EXPECT_NE(makePrepare(parms.c_str()), nullptr);
+}
+
+TEST_F(XrdOfsPrepGPITest, RunWaitOptionRejectsInvalidValues) {
+  for (const auto *option : {"-runwait", "-runwait 0", "-runwait 3601",
+                              "-runwait -1", "-runwait invalid"}) {
+    SCOPED_TRACE(option);
+    const auto parms = "-admit query -run " + scriptPath + " " + option;
+    EXPECT_EQ(makePrepare(parms.c_str()), nullptr);
+  }
+  const auto parms = "-admit query -runwait 3600 -run " + scriptPath;
   EXPECT_NE(makePrepare(parms.c_str()), nullptr);
 }
 
