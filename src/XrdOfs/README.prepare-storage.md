@@ -152,7 +152,7 @@ interface. UUID sharding, schema 1, file permissions, exclusive root lock and
 file/directory synchronization are unchanged; existing request records are read
 without migration. File revision checks are serialized under the root writer lock.
 
-`tests/XrdOfsPrep/StorageContract.hh` is reusable by out-of-tree backend tests. It
+`tests/integration/XrdOfs/prepare/StorageContract.hh` is reusable by out-of-tree backend tests. It
 checks create collisions, complete typed records, competing revisions, conditional
 erase and bounded scans. The in-tree tests run it against the file implementation
 and an independent typed memory implementation, then exercise coordinator recovery,

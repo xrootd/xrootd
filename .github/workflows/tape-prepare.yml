@@ -31,20 +31,29 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y cmake g++ libssl-dev uuid-dev zlib1g-dev libcurl4-openssl-dev libxml2-dev libkrb5-dev python3
       - name: Configure
-        run: cmake -S . -B build -DENABLE_TESTS=ON -DENABLE_SERVER_TESTS=ON -DENABLE_PYTHON=OFF -DCMAKE_BUILD_TYPE=Debug
+        run: >-
+          cmake -S . -B build -DENABLE_TESTS=ON -DENABLE_SERVER_TESTS=ON
+          -DENABLE_PYTHON=OFF -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/xrootd-sdk"
       - name: Build prepare modules and tests
         run: |
-          cmake --build build -j2 --target xrootd xrdfs XrdOfsPrepPersist-6 XrdOfsPrepGPI-6 xrd-ofs-prep-tests xrdofs-integration-tests XrdOfsPrepPathAuth-6 XrdSec-6 XrdSecunix-6
-      - name: Test durable store, coordinator and GPI mock
-        run: ctest --test-dir build -R '^(XrdOfsPrep::|integration[.]XrdOfs[.])' --output-on-failure -j2
+          cmake --build build -j2 --target xrootd cmsd xrdcp xrdfs \
+            XrdOfsPrepPersist-6 XrdOfsPrepGPI-6 XrdOfsPrepPathAuth-6 \
+            XrdSec-6 XrdSecunix-6 tests-unit-xrdouc \
+            xrdofs-integration-tests tests-integration-xrdofs-prepare
+      - name: Test durable prepare and path authorization
+        run: >-
+          ctest --test-dir build
+          -R '^(unit[.]XrdOuc[.]XrdOucBuffPool[.]|integration[.]XrdOfs[.]|end-to-end[.]authz[.]prepare$)'
+          --output-on-failure --no-tests=error -j2
       - name: Check installed prepare SDK and package ownership
         run: |
           cmake --build build -j2
-          cmake --install build --prefix "$RUNNER_TEMP/xrootd-sdk"
-          cmake -S tests/XrdOfsPrep/installed-consumer -B "$RUNNER_TEMP/prepare-consumer" -DXROOTD_PREFIX="$RUNNER_TEMP/xrootd-sdk"
+          cmake --install build
+          cmake -S tests/integration/XrdOfs/prepare/installed-consumer -B "$RUNNER_TEMP/prepare-consumer" -DXROOTD_PREFIX="$RUNNER_TEMP/xrootd-sdk"
           cmake --build "$RUNNER_TEMP/prepare-consumer"
           ctest --test-dir "$RUNNER_TEMP/prepare-consumer" --output-on-failure
-          python3 tests/XrdOfsPrep/check-packaging.py . "$RUNNER_TEMP/xrootd-sdk"
+          python3 tests/integration/XrdOfs/prepare/check-packaging.py . "$RUNNER_TEMP/xrootd-sdk"
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

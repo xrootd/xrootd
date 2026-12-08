@@ -31,8 +31,10 @@ class MockTapeTests(unittest.TestCase):
         self.assertTrue(result['known'])
         self.assertEqual(result['files'][0]['state'], 'COMPLETED')
         self.assertEqual(result['acknowledged'], [self.id + ':1'])
-        self.assertEqual(self.tape.read(self.id)['files'][0]['diskLifetime'], 'PT1H')
-        self.assertEqual((self.tape.disk / 'file').read_text(), 'archived data')
+        file = self.tape.read(self.id)['files'][0]
+        self.assertEqual(file['diskLifetime'], 'PT1H')
+        self.assertEqual((self.tape.disk / 'file').read_text(),
+                         'archived data')
 
     def test_replay_after_lost_acknowledgement(self):
         atomic_json(self.root / 'control.json', {'failAfterAccept': True})
@@ -47,10 +49,13 @@ class MockTapeTests(unittest.TestCase):
         atomic_json(self.root / 'control.json', {'hold': True})
         self.stage()
         with self.assertRaises(ValueError):
-            self.tape.mutate(self.id, 'cancel', self.files + [{'path': '/other'}], self.id + ':2')
-        self.assertEqual(self.tape.query(self.id, self.files)['files'][0]['state'], 'STARTED')
+            self.tape.mutate(self.id, 'cancel',
+                             self.files + [{'path': '/other'}], self.id + ':2')
+        result = self.tape.query(self.id, self.files)
+        self.assertEqual(result['files'][0]['state'], 'STARTED')
         self.tape.mutate(self.id, 'cancel', self.files, self.id + ':2')
-        self.assertEqual(self.tape.query(self.id, self.files)['files'][0]['state'], 'CANCELLED')
+        result = self.tape.query(self.id, self.files)
+        self.assertEqual(result['files'][0]['state'], 'CANCELLED')
         self.assertFalse((self.tape.disk / 'file').exists())
 
     def test_release_preserves_other_request_pins(self):
@@ -61,26 +66,32 @@ class MockTapeTests(unittest.TestCase):
         self.tape.mutate(other, 'evict', self.files, other + ':2')
         self.assertFalse((self.tape.disk / 'file').exists())
         self.assertTrue((self.tape.archive / 'file').exists())
-        self.assertEqual(self.tape.query(self.id, self.files)['files'][0]['state'], 'COMPLETED')
+        result = self.tape.query(self.id, self.files)
+        self.assertEqual(result['files'][0]['state'], 'COMPLETED')
 
     def test_missing_and_empty_archive_files_fail_individually(self):
         (self.tape.archive / 'empty').touch()
         files = [{'path': '/file'}, {'path': '/missing'}, {'path': '/empty'}]
         self.tape.mutate(self.id, 'stage', files, self.id + ':1')
-        self.assertEqual([f['state'] for f in self.tape.query(self.id, files)['files']],
+        result = self.tape.query(self.id, files)
+        self.assertEqual([f['state'] for f in result['files']],
                          ['COMPLETED', 'FAILED', 'FAILED'])
 
     def test_locality_and_unknown(self):
         self.assertFalse(self.tape.query(self.id, self.files)['known'])
-        self.assertEqual(self.tape.query(ARCHIVE_QUERY, self.files)['files'][0]['locality'], 'TAPE')
+        result = self.tape.query(ARCHIVE_QUERY, self.files)
+        self.assertEqual(result['files'][0]['locality'], 'TAPE')
         self.stage()
-        self.assertEqual(self.tape.query(ARCHIVE_QUERY, self.files)['files'][0]['locality'], 'DISK_AND_TAPE')
+        result = self.tape.query(ARCHIVE_QUERY, self.files)
+        self.assertEqual(result['files'][0]['locality'], 'DISK_AND_TAPE')
 
     def test_distinct_metadata_and_credential_boundary(self):
         meta = json.dumps({'diskLifetime': 'PT1H'}).encode().hex()
-        files, op = parse_files(['/a?xrd.prepare.file=' + meta + '&xrd.prepare.operation=' + self.id + ':1',
-                                 '/b?xrd.prepare.file=7b7d&xrd.prepare.operation=' + self.id + ':1'])
-        self.assertEqual(files, [{'path': '/a', 'diskLifetime': 'PT1H'}, {'path': '/b'}])
+        operation = f'&xrd.prepare.operation={self.id}:1'
+        files, op = parse_files([f'/a?xrd.prepare.file={meta}{operation}',
+                                 f'/b?xrd.prepare.file=7b7d{operation}'])
+        self.assertEqual(files, [{'path': '/a', 'diskLifetime': 'PT1H'},
+                                 {'path': '/b'}])
         self.assertEqual(op, self.id + ':1')
         for bad in ['/a?authz=secret', '/../a', '/a\n/b']:
             with self.assertRaises(ValueError):

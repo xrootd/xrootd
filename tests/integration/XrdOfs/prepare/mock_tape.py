@@ -4,7 +4,7 @@
 XRD_PREP_MOCK_ROOT contains archive/, disk/, and backend/ directories. The
 coordinator's request store is deliberately separate. Mutations are idempotent
 by operation ID and query reports durable acknowledgements. No HTTP knowledge.
-control.json accepts hold, failPaths, queryFailure and malformedQuery for tests.
+Tests can set hold, failPaths, queryFailure and malformedQuery in control.json.
 """
 
 import contextlib
@@ -72,10 +72,11 @@ def parse_files(arguments: List[str]) -> Tuple[List[dict], Optional[str]]:
             raise ValueError("duplicate path")
         seen.add(path)
         cgi = parse_qs(opaque, strict_parsing=True) if opaque else {}
-        # Credentials must have been removed at the durable coordinator boundary.
+        # The durable coordinator must strip credentials.
         if "authz" in cgi:
             raise ValueError("credentials leaked to the mock backend")
-        metadata = json.loads(bytes.fromhex(cgi.get("xrd.prepare.file", ["7b7d"])[0]))
+        encoded = cgi.get("xrd.prepare.file", ["7b7d"])[0]
+        metadata = json.loads(bytes.fromhex(encoded))
         metadata["path"] = path
         files.append(metadata)
         if "xrd.prepare.operation" in cgi:
@@ -97,7 +98,8 @@ class Tape:
     def request_path(self, request_id: str) -> Path:
         if not ID.fullmatch(request_id):
             raise ValueError("invalid request ID")
-        return self.records / request_id[:2] / request_id[2:4] / (request_id + ".json")
+        shard = self.records / request_id[:2] / request_id[2:4]
+        return shard / (request_id + ".json")
 
     def read(self, request_id: str) -> Optional[dict]:
         try:
@@ -118,9 +120,12 @@ class Tape:
         for file in record["files"]:
             if file["state"] not in ("SUBMITTED", "STARTED"):
                 continue
-            source, target = physical(self.archive, file["path"]), physical(self.disk, file["path"])
-            if file["path"] in control.get("failPaths", []) or not source.is_file():
-                file.update(state="FAILED", error="mock archive file unavailable")
+            path = file["path"]
+            source = physical(self.archive, path)
+            target = physical(self.disk, path)
+            if path in control.get("failPaths", []) or not source.is_file():
+                file.update(state="FAILED",
+                            error="mock archive file unavailable")
             elif not source.stat().st_size:
                 file.update(state="FAILED", error="zero-length archive file")
             else:
@@ -155,7 +160,8 @@ class Tape:
         return result
 
     def query(self, request_id: str, files: List[dict]) -> dict:
-        result = dict(schema=1, requestId=request_id, known=False, acknowledged=[], files=[])
+        result = dict(schema=1, requestId=request_id, known=False,
+                      acknowledged=[], files=[])
         if request_id == ARCHIVE_QUERY:
             result.update(known=True, files=self.locality(files))
             return result
@@ -163,10 +169,11 @@ class Tape:
         if record is not None:
             self.refresh(record)
             atomic_json(self.request_path(request_id), record)
-            public = []
-            for file in record["files"]:
-                public.append({k: file[k] for k in ("path", "state", "startedAt", "finishedAt", "error") if k in file})
-            result.update(known=True, acknowledged=list(record["operations"]), files=public)
+            fields = ("path", "state", "startedAt", "finishedAt", "error")
+            public = [{k: file[k] for k in fields if k in file}
+                      for file in record["files"]]
+            result.update(known=True, acknowledged=list(record["operations"]),
+                          files=public)
         return result
 
     def evict_unpinned(self, path: str) -> None:
@@ -180,10 +187,12 @@ class Tape:
             target.unlink()
             sync_dir(target.parent)
 
-    def mutate(self, request_id: str, operation: str, files: List[dict], operation_id: Optional[str]) -> None:
+    def mutate(self, request_id: str, operation: str, files: List[dict],
+               operation_id: Optional[str]) -> None:
         if not operation_id or not operation_id.startswith(request_id + ":"):
             raise ValueError("mutation requires a stable operation ID")
-        fingerprint = hashlib.sha256(json.dumps([operation, files], sort_keys=True).encode()).hexdigest()
+        payload = json.dumps([operation, files], sort_keys=True).encode()
+        fingerprint = hashlib.sha256(payload).hexdigest()
         record = self.read(request_id)
         if record and operation_id in record["operations"]:
             if record["operations"][operation_id] != fingerprint:
@@ -191,21 +200,26 @@ class Tape:
             return
         if operation == "stage":
             if record is not None:
-                raise ValueError("request already exists with another stage operation")
+                raise ValueError(
+                    "request already exists with another stage operation")
             now = int(time.time())
-            record = dict(schema=1, requestId=request_id, operations={}, files=[
-                dict(file, state="STARTED", startedAt=now, pinned=False) for file in files])
+            record = dict(
+                schema=1, requestId=request_id, operations={},
+                files=[dict(file, state="STARTED", startedAt=now, pinned=False)
+                       for file in files])
             self.refresh(record)
         else:
             if record is None:
                 raise ValueError("request is unknown")
             selected = {file["path"] for file in files}
-            if not selected.issubset({file["path"] for file in record["files"]}):
+            requested = {file["path"] for file in record["files"]}
+            if not selected.issubset(requested):
                 raise ValueError("file does not belong to request")
             for file in record["files"]:
                 if file["path"] not in selected:
                     continue
-                if operation == "cancel" and file["state"] in ("SUBMITTED", "STARTED"):
+                if operation == "cancel" and file["state"] in (
+                        "SUBMITTED", "STARTED"):
                     file.update(state="CANCELLED", finishedAt=int(time.time()))
                 elif operation == "evict":
                     file["pinned"] = False
@@ -214,7 +228,7 @@ class Tape:
         if operation == "evict":
             for file in files:
                 self.evict_unpinned(file["path"])
-        # Fail AFTER the durable acceptance, reproducing a lost acknowledgement.
+        # Commit first to simulate a lost acknowledgement.
         if self.control().get("failAfterAccept"):
             raise RuntimeError("injected lost acknowledgement")
 
@@ -235,15 +249,17 @@ def main(arguments: List[str]) -> int:
             fcntl.flock(lock, fcntl.LOCK_EX)
             control = tape.control()
             with (root / "backend" / "calls.jsonl").open("a") as stream:
-                stream.write(json.dumps(dict(requestId=request_id, operation=operation,
-                                             operationId=operation_id, files=files)) + "\n")
+                call = dict(requestId=request_id, operation=operation,
+                            operationId=operation_id, files=files)
+                stream.write(json.dumps(call) + "\n")
             if operation == "query":
                 if control.get("queryFailure"):
                     raise RuntimeError("injected query failure")
                 if control.get("malformedQuery"):
                     print("not-json")
                 else:
-                    print(json.dumps(tape.query(request_id, files), separators=(",", ":")))
+                    result = tape.query(request_id, files)
+                    print(json.dumps(result, separators=(",", ":")))
             else:
                 tape.mutate(request_id, operation, files, operation_id)
         return 0

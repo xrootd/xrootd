@@ -47,20 +47,20 @@ once. Queries speak the same replay-safe profile v1 as the coordinator (see
 
 ## Tests
 
-CTest registers targets under the `XrdOfsPrep::` prefix:
+CTest registers targets under the `integration.XrdOfs.` prefix:
 
-- **`XrdOfsPrep::PrepStore.*` / `PrepProtocol.*` / `PrepPersist.*`** (gtest) —
+- **`integration.XrdOfs.PrepStore.*` / `PrepProtocol.*` / `PrepPersist.*`** (gtest) —
   store sharding, atomic revision, single-writer locking, and corruption/version
   rejection; profile path/metadata helpers; admission, ownership, subset cancel,
   tombstones, and recovery after a lost reply or backend outage.
-- **`XrdOfsPrep::NativePrepare.*`** — typed in-process callbacks, durable per-file
+- **`integration.XrdOfs.NativePrepare.*`** — typed in-process callbacks, durable per-file
   dispatch, acknowledgement recovery, safe retry versus uncertain outcomes,
   cancellation during callbacks, retention in one record and locality queries.
   Request lifecycle observations cover two recalls sharing a path, independent
   asynchronous failure, authoritative pending outcomes and active-slot retirement.
   Coordinator tests also reject malformed backend timestamps without poisoning
   recovery and restore authorization attributes on success, denial and exceptions.
-- **`XrdOfsPrep::Mock`** — the Python mock unit tests, including replay after a
+- **`integration.XrdOfs.PrepareMock`** — the Python mock unit tests, including replay after a
   lost acknowledgement and credential-boundary checks.
 The dependent HTTP PR adds loopback HTTP/native and SciTokens fixtures.
 
@@ -69,7 +69,7 @@ The dependent HTTP PR adds loopback HTTP/native and SciTokens fixtures.
 ```
 cmake -S . -B build -DENABLE_TESTS=ON -DENABLE_SERVER_TESTS=ON
 cmake --build build -j4
-ctest --test-dir build -R '^XrdOfsPrep::' --output-on-failure
+ctest --test-dir build -R '^integration[.]XrdOfs[.]' --output-on-failure
 ```
 
 The Python tests can also be run directly:
@@ -85,11 +85,11 @@ After a complete build, install into a disposable prefix and compile without
 source/private include directories:
 
 ```sh
-cmake --install build --prefix /tmp/xrootd-sdk
-cmake -S tests/XrdOfsPrep/installed-consumer -B /tmp/prep-consumer -DXROOTD_PREFIX=/tmp/xrootd-sdk
+DESTDIR=/tmp/xrootd-stage cmake --install build --prefix /usr/local
+cmake -S tests/integration/XrdOfs/prepare/installed-consumer -B /tmp/prep-consumer -DXROOTD_PREFIX=/tmp/xrootd-stage/usr/local
 cmake --build /tmp/prep-consumer
 ctest --test-dir /tmp/prep-consumer --output-on-failure
-python3 tests/XrdOfsPrep/check-packaging.py . /tmp/xrootd-sdk
+python3 tests/integration/XrdOfs/prepare/check-packaging.py . /tmp/xrootd-stage/usr/local
 ```
 
 The manifest check covers both Debian library naming variants, runtime SONAME,

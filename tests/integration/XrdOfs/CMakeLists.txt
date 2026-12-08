@@ -11,3 +11,5 @@ target_link_libraries(xrdofs-integration-tests PRIVATE XrdUtils XrdServer GTest:
 
 gtest_discover_tests(xrdofs-integration-tests TEST_PREFIX integration.XrdOfs.
   DISCOVERY_TIMEOUT 10 NO_PRETTY_VALUES PROPERTIES TIMEOUT 30)
+
+add_subdirectory(prepare)
