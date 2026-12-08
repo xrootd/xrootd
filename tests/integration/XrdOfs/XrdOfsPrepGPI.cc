@@ -413,6 +413,32 @@ TEST_F(XrdOfsPrepGPITest, QueryWaitsForExitAfterStdoutCloses) {
   EXPECT_EQ(result.output, "completed\n");
 }
 
+TEST_F(XrdOfsPrepGPITest, QueryIgnoresCgiUnlessEnabled) {
+  const auto parms = "-admit query -run " + scriptPath;
+  auto *prep = makePrepare(parms.c_str());
+  ASSERT_NE(prep, nullptr);
+
+  TestPrepArgs args("NO_CGI", Prep_QUERY, {{"/data/f1", "client=value"}});
+  XrdOucErrInfo info;
+  ASSERT_EQ(prep->query(args.prep, info), SFS_DATA);
+  EXPECT_STREQ(info.getErrText(), "QUERY_SUCCESS reqid=NO_CGI args=/data/f1\n");
+}
+
+TEST_F(XrdOfsPrepGPITest, CancelAcceptsOnlyAnIdAndDiscardsHelperOutput) {
+  std::ofstream(scriptPath) << "#!/bin/sh\n"
+                            "printf 'unused helper response\\n'\n"
+                            "printf '%s %s\\n' \"$2\" \"$3\" > \"$0.executed\"\n";
+  const auto parms = "-admit cancel -run " + scriptPath;
+  auto *prep = makePrepare(parms.c_str());
+  ASSERT_NE(prep, nullptr);
+
+  TestPrepArgs args("CANCEL_ID", Prep_CANCEL, {});
+  XrdOucErrInfo info;
+  ASSERT_EQ(prep->cancel(args.prep, info), SFS_OK);
+  drainScheduler();
+  EXPECT_EQ(executions(), "CANCEL_ID cancel\n");
+}
+
 class QueryRunDeadlineTest : public XrdOfsPrepGPITest,
                              public ::testing::WithParamInterface<const char *> {};
 

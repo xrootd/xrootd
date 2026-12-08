@@ -377,33 +377,28 @@ namespace XrdOfsPrepGPIReal
 {
 void PrepGRun::DoIt()
 {
-   std::unique_ptr<PrepRequest> request(reqP);
-   reqP = nullptr;
-
 // Run as many requests as we can. Once this runner goes back to the free
-// list a submitter may schedule it immediately, even before DoIt returns.
+// list a submitter may overwrite reqP before DoIt returns. Keep the dequeued
+// request local to this invocation.
 //
-   while (true)
+   PrepRequest *request = std::exchange(reqP, nullptr);
+   do
       {Run(*request);
-       request.reset();
+       delete request;
 
        gpiMutex.Lock();
-       if (PrepRequest::First)
-          {request.reset(PrepRequest::First);
-           PrepRequest::First = PrepRequest::First->next;
+       if ((request = PrepRequest::First))
+          {PrepRequest::First = request->next;
            if (!PrepRequest::First) PrepRequest::Last = nullptr;
-           gpiMutex.UnLock();
-           continue;
+          } else {
+           next = Q;
+           Q = this;
           }
-
-       next = Q;
-       Q = this;
        gpiMutex.UnLock();
+      } while (request);
 #ifdef XRD_PREP_GPI_TESTING
-       if (BeforeIdleReturnForTest) BeforeIdleReturnForTest();
+   if (BeforeIdleReturnForTest) BeforeIdleReturnForTest();
 #endif
-       return;
-      }
 }
 }
 
@@ -674,8 +669,13 @@ std::unique_ptr<PrepRequest> PrepGPI::Assemble(XrdOucErrInfo &eInfo, const char 
    rP->reqName = reqName;
    rP->argVec[rP->argCnt++] = reqName;
 
-// Build the path arguments. Advance the opaque list alongside the path
-// list so an empty or missing CGI entry stays associated with its path.
+// A query or cancel may carry only a request ID. begin() separately requires
+// paths for prepare, stage and evict.
+//
+   if (!pargs.paths) return rP;
+
+// CGI is optional. With -cgi, keep its entries aligned with the path list,
+// including empty and missing values.
 //
    XrdOucTList *cP = addCGI ? pargs.oinfo : nullptr;
    char pBuff[8192];
