@@ -35,7 +35,7 @@
 #define AUTHORIZE(usr, env, optype, action, pathp, edata) \
     if (usr && XrdOfsFS->Authorization) \
        {std::string eText; \
-        if (!XrdOfsFS->Authorization->Access(usr, pathp, optype, eText, env)) \
+        if (!XrdOfsFS->Authorization->Access(usr, pathp, optype, env)) \
            {const char *eXtra = (eText.empty() ? 0 : eText.c_str()); \
             XrdOfsFS->Emsg(epname, edata, EACCES, action, pathp, eXtra); \
             return SFS_ERROR; \
