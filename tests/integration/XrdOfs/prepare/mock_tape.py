@@ -92,7 +92,8 @@ class Tape:
         self.archive = root / "archive"
         self.disk = root / "disk"
         self.records = root / "backend" / "requests"
-        for path in (self.archive, self.disk, self.records):
+        self.staging = root / "backend" / "staging"
+        for path in (self.archive, self.disk, self.records, self.staging):
             path.mkdir(mode=0o700, parents=True, exist_ok=True)
 
     def request_path(self, request_id: str) -> Path:
@@ -129,17 +130,25 @@ class Tape:
             elif not source.stat().st_size:
                 file.update(state="FAILED", error="zero-length archive file")
             else:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                if not target.exists():
-                    temporary = target.with_name(target.name + ".staging")
-                    shutil.copyfile(source, temporary)
-                    with temporary.open("rb") as stream:
-                        os.fsync(stream.fileno())
-                    os.replace(temporary, target)
-                    sync_dir(target.parent)
-                file["state"] = "COMPLETED"
-                file["pinned"] = True
+                released = file.get("released", False)
+                if not released and not target.exists():
+                    self.copy_to_disk(source, target)
+                file.update(state="COMPLETED", pinned=not released)
             file["finishedAt"] = int(time.time())
+
+    def copy_to_disk(self, source: Path, target: Path) -> None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, temporary = tempfile.mkstemp(dir=self.staging)
+        try:
+            with os.fdopen(fd, "wb") as output, source.open("rb") as data:
+                shutil.copyfileobj(data, output)
+                output.flush()
+                os.fsync(output.fileno())
+            os.replace(temporary, target)
+            sync_dir(target.parent)
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(temporary)
 
     def locality(self, files: List[dict]) -> List[dict]:
         result = []
@@ -167,6 +176,7 @@ class Tape:
             return result
         record = self.read(request_id)
         if record is not None:
+            self.finish_eviction(request_id, record)
             self.refresh(record)
             atomic_json(self.request_path(request_id), record)
             fields = ("path", "state", "startedAt", "finishedAt", "error")
@@ -185,7 +195,16 @@ class Tape:
         target = physical(self.disk, path)
         with contextlib.suppress(FileNotFoundError):
             target.unlink()
+        if target.parent.is_dir():
             sync_dir(target.parent)
+
+    def finish_eviction(self, request_id: str, record: dict) -> None:
+        if "evictPending" not in record:
+            return
+        for path in record["evictPending"]:
+            self.evict_unpinned(path)
+        del record["evictPending"]
+        atomic_json(self.request_path(request_id), record)
 
     def mutate(self, request_id: str, operation: str, files: List[dict],
                operation_id: Optional[str]) -> None:
@@ -197,6 +216,7 @@ class Tape:
         if record and operation_id in record["operations"]:
             if record["operations"][operation_id] != fingerprint:
                 raise ValueError("operation ID reused with different input")
+            self.finish_eviction(request_id, record)
             return
         if operation == "stage":
             if record is not None:
@@ -215,6 +235,7 @@ class Tape:
             requested = {file["path"] for file in record["files"]}
             if not selected.issubset(requested):
                 raise ValueError("file does not belong to request")
+            self.finish_eviction(request_id, record)
             for file in record["files"]:
                 if file["path"] not in selected:
                     continue
@@ -222,12 +243,12 @@ class Tape:
                         "SUBMITTED", "STARTED"):
                     file.update(state="CANCELLED", finishedAt=int(time.time()))
                 elif operation == "evict":
-                    file["pinned"] = False
+                    file.update(pinned=False, released=True)
+            if operation == "evict":
+                record["evictPending"] = [file["path"] for file in files]
         record["operations"][operation_id] = fingerprint
         atomic_json(self.request_path(request_id), record)
-        if operation == "evict":
-            for file in files:
-                self.evict_unpinned(file["path"])
+        self.finish_eviction(request_id, record)
         # Commit first to simulate a lost acknowledgement.
         if self.control().get("failAfterAccept"):
             raise RuntimeError("injected lost acknowledgement")

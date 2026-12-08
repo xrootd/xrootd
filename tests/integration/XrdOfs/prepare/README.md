@@ -74,9 +74,14 @@ ctest --test-dir build -R '^integration[.]XrdOfs[.]' --output-on-failure
 
 The Python tests can also be run directly:
 
-```
+```sh
 python3 test_mock_tape.py
-XRD_PREP_MOCK_ROOT=/tmp/tape python3 mock_tape.py -- <request-id> stage /path
+mock_root=$(mktemp -d)
+id=00000000-0000-4000-8000-000000000001
+mkdir "$mock_root/archive"
+printf 'example data\n' > "$mock_root/archive/path"
+XRD_PREP_MOCK_ROOT="$mock_root" python3 mock_tape.py -- "$id" stage \
+  "/path?xrd.prepare.operation=${id}:1"
 ```
 
 ## Installed consumer and package manifests
@@ -89,12 +94,17 @@ DESTDIR=/tmp/xrootd-stage cmake --install build --prefix /usr/local
 cmake -S tests/integration/XrdOfs/prepare/installed-consumer -B /tmp/prep-consumer -DXROOTD_PREFIX=/tmp/xrootd-stage/usr/local
 cmake --build /tmp/prep-consumer
 ctest --test-dir /tmp/prep-consumer --output-on-failure
+```
+
+On Linux, also run the RPM and Debian manifest check.
+
+```sh
 python3 tests/integration/XrdOfs/prepare/check-packaging.py . /tmp/xrootd-stage/usr/local
 ```
 
-The manifest check covers both Debian library naming variants, runtime SONAME,
-plugin and development ownership in RPM and Debian. It does not build binary
-packages or replace a distribution's package test pipeline.
+The checker verifies installed runtime library, plugin, and development
+filenames and their RPM and Debian manifest entries, including both Debian
+library naming variants.
 
 ## Sanitizer configurations
 

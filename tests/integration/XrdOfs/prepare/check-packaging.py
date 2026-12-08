@@ -29,4 +29,4 @@ for package, entry in (
         ('libxrootd-server-dev', '/usr/include/xrootd/XrdOfs')):
     entries = (source / 'debian' / (package + '.install')).read_text()
     assert entry in entries.splitlines(), (package, entry)
-print('Installed headers, SONAME/plugin and RPM/Debian ownership: PASS')
+print('Installed headers, library filenames and RPM/Debian ownership: PASS')

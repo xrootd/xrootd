@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 import uuid
 
 from mock_tape import ARCHIVE_QUERY, Tape, atomic_json, parse_files
@@ -68,6 +69,53 @@ class MockTapeTests(unittest.TestCase):
         self.assertTrue((self.tape.archive / 'file').exists())
         result = self.tape.query(self.id, self.files)
         self.assertEqual(result['files'][0]['state'], 'COMPLETED')
+
+    def test_staging_does_not_replace_another_logical_file(self):
+        (self.tape.archive / 'file.staging').write_text('separate data')
+        files = [{'path': '/file.staging'}, {'path': '/file'}]
+        self.tape.mutate(self.id, 'stage', files, self.id + ':1')
+        self.assertEqual((self.tape.disk / 'file.staging').read_text(),
+                         'separate data')
+        self.assertEqual((self.tape.disk / 'file').read_text(),
+                         'archived data')
+
+    def test_released_pending_recall_does_not_repin(self):
+        control = self.root / 'control.json'
+        atomic_json(control, {'hold': True})
+        self.stage()
+        self.tape.mutate(self.id, 'evict', self.files, self.id + ':2')
+        atomic_json(control, {})
+        other = self.stage(str(uuid.uuid4()))
+
+        result = Tape(self.root).query(self.id, self.files)
+        self.assertEqual(result['files'][0]['state'], 'COMPLETED')
+        self.assertTrue((self.tape.disk / 'file').is_file())
+        self.tape.mutate(other, 'evict', self.files, other + ':2')
+        self.assertFalse((self.tape.disk / 'file').exists())
+
+    def test_interrupted_eviction_resumes_on_replay_or_query(self):
+        for recover_by_query in (False, True):
+            with self.subTest(recover_by_query=recover_by_query):
+                request = self.stage(str(uuid.uuid4()))
+                operation = request + ':2'
+                with patch.object(self.tape, 'evict_unpinned',
+                                  side_effect=OSError('interrupted cleanup')):
+                    with self.assertRaises(OSError):
+                        self.tape.mutate(request, 'evict', self.files,
+                                         operation)
+                self.assertTrue((self.tape.disk / 'file').is_file())
+
+                restarted = Tape(self.root)
+                if recover_by_query:
+                    result = restarted.query(request, self.files)
+                    self.assertIn(operation, result['acknowledged'])
+                else:
+                    restarted.mutate(request, 'evict', self.files, operation)
+                self.assertFalse((self.tape.disk / 'file').exists())
+                self.assertNotIn('evictPending', restarted.read(request))
+                with patch.object(restarted, 'evict_unpinned') as cleanup:
+                    restarted.mutate(request, 'evict', self.files, operation)
+                    cleanup.assert_not_called()
 
     def test_missing_and_empty_archive_files_fail_individually(self):
         (self.tape.archive / 'empty').touch()
