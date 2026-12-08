@@ -1,5 +1,6 @@
 add_unit_tests(
   SOURCES
+    XrdOucBuffer.cc
     XrdOucCRCCombine.cc
     XrdOucHashVal.cc
     XrdOucString.cc

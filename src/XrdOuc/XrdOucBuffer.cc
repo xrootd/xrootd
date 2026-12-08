@@ -104,11 +104,11 @@ XrdOucBuffer *XrdOucBuffPool::Alloc(int bsz)
   XrdOucBuffer  *bP;
   int snum;
 
-// Round the byte size up to a size class. Slot zero holds the first
-// increment, so convert the number of increments to a zero-based index.
+// Each slot includes its upper bound: 1 through incBsz use slot zero,
+// incBsz+1 through 2*incBsz use slot one, and so on.
 //
    if (bsz > maxBsz) return 0;
-   snum = bsz <= incBsz ? 0 : ((static_cast<unsigned int>(bsz) + rndBsz) >> shfBsz) - 1;
+   snum = bsz <= 0 ? 0 : (bsz - 1) >> shfBsz;
    sP = &bSlot[snum];
 
 // Lock the data area
