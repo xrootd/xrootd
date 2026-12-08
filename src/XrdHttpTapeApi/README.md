@@ -59,8 +59,9 @@ Wrapper arguments are:
 
 `maxrequests` defaults to 10000 active/reconciling requests. It caps new
 stage admission: when the active queue reaches `maxrequests`, new stage submissions
-are rejected (yielding 429 / `EDQUOT`; 503 / `EAGAIN` is reserved for startup recovery
-before local state has reconciled). Existing request reactivations (such as
+are rejected with HTTP 429 (`EDQUOT`). During startup recovery the coordinator
+returns `EAGAIN`, which the native bridge maps to HTTP 500 with a recovery
+message. Existing request reactivations (such as
 subset cancellations or releases on already admitted requests) and startup recovery
 bypass this admission threshold so that operator/client actions on accepted intent
 and service recovery are never locked out. `retention` is a
@@ -232,7 +233,7 @@ paths, fail queries, emit malformed query output, or fail after durable acceptan
 The mock copies data only to simulate tape behavior and does not implement tape
 mount scheduling or real disk-lifetime expiration.
 
-CTest runs store/coordinator unit tests, seven Python mock tests, and a loopback
+CTest runs store/coordinator tests, Python mock tests, and a loopback
 integration fixture that exercises actual HTTP/native requests through OFS, the
 wrapper and GPI. The synthetic authorization library is test-only and never
 installed. The existing SciTokens-authenticated `end-to-end.xrdclhttp.tape` fixture uses the

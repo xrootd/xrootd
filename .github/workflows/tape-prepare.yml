@@ -43,7 +43,8 @@ jobs:
             XrdOfsPrepPersist-6 XrdOfsPrepGPI-6 XrdOfsPrepPathAuth-6 \
             XrdSec-6 XrdSecunix-6 tests-unit-xrdouc \
             xrdofs-integration-tests tests-integration-xrdofs-prepare \
-            XrdHttp-6 XrdHttpTapeApi-6 XrdOfsPrepTestAuth XrdOfsPrepTestHttpHandler tests-unit-xrdhttptapeapi
+            XrdHttp-6 XrdHttpTapeApi-6 XrdOfsPrepTestAuth XrdOfsPrepTestHttpHandler \
+            XrdOfsPrepTestGate tests-unit-xrdhttptapeapi
       - name: Test prepare and Tape REST
         run: >-
           ctest --test-dir build

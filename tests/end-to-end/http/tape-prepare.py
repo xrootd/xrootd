@@ -6,6 +6,7 @@ No external tape, credentials, container or third-party Python needed.
 """
 
 # Copyright (c) 2026 by the XRootD Collaboration. LGPL-3.0-or-later.
+from contextlib import closing
 import http.client
 import json
 import os
@@ -22,6 +23,7 @@ from mock_tape import atomic_json
 BUILD = Path(sys.argv.pop(1)).resolve()
 AUTH = Path(sys.argv.pop(1)).resolve()
 HANDLER = Path(sys.argv.pop(1)).resolve()
+GATE = Path(sys.argv.pop(1)).resolve()
 ROOT = Path(sys.argv.pop(1))
 ADMIN = Path(sys.argv.pop(1))
 MOCK = Path(os.environ['TAPE_PREPARE_FIXTURES']) / 'mock_tape.py'
@@ -31,6 +33,9 @@ class Integration(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.root = ROOT
+        cls.site_name = f'prepare-test-{os.getpid()}'
+        cls.gate = cls.root / 'gate'
+        cls.gate.mkdir()
         cls.tape = cls.root / 'tape'
         for name in ('archive', 'disk', 'registry'):
             (cls.tape / name).mkdir(parents=True)
@@ -39,9 +44,6 @@ class Integration(unittest.TestCase):
         (cls.tape / 'archive' / 'release-only').write_text('release data')
         for i in range(48):
             (cls.tape / 'archive' / f'file_{i:02d}').write_text(f'tape {i}')
-        with socket.socket() as sock:
-            sock.bind(('127.0.0.1', 0))
-            cls.port = sock.getsockname()[1]
         cls.env = dict(
             os.environ,
             XRD_PREP_MOCK_ROOT=str(cls.tape),
@@ -56,6 +58,19 @@ class Integration(unittest.TestCase):
         )
         cls.env.pop('BEARER_TOKEN', None)
         cls.env.pop('BEARER_TOKEN_FILE', None)
+        cls.config = cls.root / 'xrootd.cfg'
+        cls.process = None
+        cls.log = (cls.root / 'server.log').open('a')
+        try:
+            cls.start(initial=True)
+        except Exception:
+            cls.dump_log()
+            cls.stop()
+            cls.log.close()
+            raise
+
+    @classmethod
+    def write_config(cls):
         backend = (
             'ofs.preplib libXrdOfsPrepGPI.so '
             '-admit stage,query,cancel,evict -cgi -maxfiles 48 -maxresp 1m '
@@ -65,7 +80,6 @@ class Integration(unittest.TestCase):
             'ofs.preplib ++ libXrdOfsPrepPersist.so '
             f'{cls.tape}/registry prepare-test replay-safe'
         )
-        cls.config = cls.root / 'xrootd.cfg'
         cls.config.write_text(f"""
 xrd.port {cls.port}
 xrd.protocol http:{cls.port} libXrdHttp.so
@@ -75,7 +89,7 @@ http.httpsmode disable
 http.header2cgi Authorization authz
 all.adminpath {ADMIN}
 all.pidpath {cls.root}
-all.sitename prepare-test
+all.sitename {cls.site_name}
 all.export /
 oss.localroot {cls.tape}/disk
 xrootd.seclib libXrdSec.so
@@ -85,18 +99,11 @@ ofs.authorize 1
 ofs.authlib {AUTH}
 {backend}
 {persistence}
+ofs.preplib ++ {GATE} {cls.gate}
 http.exthandler legacy +notls {HANDLER}
 http.exthandler overflow +notls {HANDLER} bridge
 http.exthandler xrdhttptapeapi +notls libXrdHttpTapeApi.so
 """)
-        cls.process = None
-        cls.log = (cls.root / 'server.log').open('a')
-        try:
-            cls.start()
-        except Exception:
-            cls.dump_log()
-            cls.stop()
-            raise
 
     @classmethod
     def _wait_for_port_release(cls):
@@ -111,9 +118,15 @@ http.exthandler xrdhttptapeapi +notls libXrdHttpTapeApi.so
         raise RuntimeError(f'port {cls.port} did not become available')
 
     @classmethod
-    def start(cls):
-        for attempt in range(5):
-            cls._wait_for_port_release()
+    def start(cls, initial=False):
+        for _ in range(5):
+            if initial:
+                with socket.socket() as sock:
+                    sock.bind(('127.0.0.1', 0))
+                    cls.port = sock.getsockname()[1]
+                cls.write_config()
+            else:
+                cls._wait_for_port_release()
             cls.process = subprocess.Popen(
                 [
                     str(BUILD / 'bin' / 'xrootd'),
@@ -132,18 +145,22 @@ http.exthandler xrdhttptapeapi +notls libXrdHttpTapeApi.so
                 if cls.process.poll() is not None:
                     break
                 try:
-                    conn = http.client.HTTPConnection(
+                    connection = http.client.HTTPConnection(
                         '127.0.0.1', cls.port, timeout=0.5
                     )
-                    conn.request('GET', '/.well-known/wlcg-tape-rest-api')
-                    res = conn.getresponse()
-                    res.read()
-                    conn.close()
-                    if res.status == 200:
-                        return
-                    time.sleep(0.1)
-                except (OSError, http.client.HTTPException):
-                    time.sleep(0.1)
+                    with closing(connection) as conn:
+                        conn.request('GET', '/.well-known/wlcg-tape-rest-api')
+                        res = conn.getresponse()
+                        body = res.read()
+                        if res.status == 200:
+                            discovery = json.loads(body)
+                            if isinstance(discovery, dict) and (
+                                discovery.get('sitename') == cls.site_name
+                            ):
+                                return
+                except (OSError, ValueError, http.client.HTTPException):
+                    pass
+                time.sleep(0.1)
             cls.stop(crash=True)
             time.sleep(0.5)
         raise RuntimeError('XRootD startup timed out')
@@ -164,7 +181,6 @@ http.exthandler xrdhttptapeapi +notls libXrdHttpTapeApi.so
                 except (ProcessLookupError, OSError):
                     cls.process.kill()
                 cls.process.wait()
-        cls._wait_for_port_release()
 
     @classmethod
     def dump_log(cls):
@@ -278,7 +294,12 @@ http.exthandler xrdhttptapeapi +notls libXrdHttpTapeApi.so
             result = self.request(
                 'POST', '/api/v1/stage', {'files': files or [{'path': '/a'}]}
             )
-            return result[0] != 503
+            status, _, body = result
+            detail = (body or {}).get('detail', '')
+            recovering = (
+                status == 500 and 'prepare recovery is in progress' in detail
+            )
+            return status != 503 and not recovering
 
         self.wait_for(admitted)
         self.assertEqual(result[0], 201, result)
@@ -452,7 +473,11 @@ http.exthandler xrdhttptapeapi +notls libXrdHttpTapeApi.so
             )
 
         released(first)
-        self.assertTrue((self.tape / 'disk' / 'release-only').exists())
+        status, _, body = self.request(
+            'POST', '/api/v1/archiveinfo', {'paths': ['/release-only']}
+        )
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body[0]['locality'], 'DISK_AND_TAPE')
         released(second)
         self.wait_for(
             lambda: not (self.tape / 'disk' / 'release-only').exists()
@@ -541,7 +566,22 @@ http.exthandler xrdhttptapeapi +notls libXrdHttpTapeApi.so
         try:
             url = f'root://127.0.0.1:{self.port}'
             xrdfs = str(BUILD / 'bin' / 'xrdfs')
-            # 1. Native stage with per-file CGI authz
+            # A native request whose owner differs from the Unix fallback.
+            bob = subprocess.run(
+                [xrdfs, 'prepare', '-s', f'{url}//a?authz=bob'],
+                env=self.env,
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            self.assertEqual(bob.returncode, 0, bob.stderr)
+            bob_id = bob.stdout.strip()
+            self.assertRegex(bob_id, r'^[0-9a-f-]{36}$')
+            path = '/api/v1/stage/' + bob_id
+            self.assertEqual(self.request('GET', path, token='bob')[0], 200)
+            self.assertEqual(self.request('GET', path, token='alice')[0], 403)
+
+            # 1. Keep the Alice request as the ID-only Unix control.
             res = subprocess.run(
                 [
                     xrdfs,
@@ -849,26 +889,33 @@ http.exthandler xrdhttptapeapi +notls libXrdHttpTapeApi.so
             conn.close()
 
     def test_15_disconnect_does_not_cancel_admitted_stage(self):
-        # Wait for admission on disk, then disconnect without reading the
-        # response. The durable job must outlive the HTTP request and bridge.
         records = self.tape / 'registry' / 'requests'
         before = set(records.glob('*/*/*.json'))
         body = b'{"files":[{"path":"/a"}]}'
-        with socket.create_connection(('127.0.0.1', self.port), 10) as sock:
-            sock.sendall(
-                (
-                    'POST /api/v1/stage HTTP/1.1\r\nHost: localhost\r\n'
-                    'Authorization: Bearer alice\r\n'
-                    f'Content-Length: {len(body)}\r\n\r\n'
-                ).encode()
-                + body
-            )
-            self.wait_for(
-                lambda: bool(set(records.glob('*/*/*.json')) - before)
-            )
-        created = set(records.glob('*/*/*.json')) - before
-        self.assertEqual(len(created), 1)
-        request_id = created.pop().stem
+        armed, admitted, release = (
+            self.gate / name for name in ('armed', 'admitted', 'release')
+        )
+        armed.touch()
+        address = ('127.0.0.1', self.port)
+        try:
+            with socket.create_connection(address, 10) as sock:
+                sock.sendall(
+                    (
+                        'POST /api/v1/stage HTTP/1.1\r\nHost: localhost\r\n'
+                        'Authorization: Bearer alice\r\n'
+                        f'Content-Length: {len(body)}\r\n\r\n'
+                    ).encode()
+                    + body
+                )
+                # The wrapper holds the native reply after durable admission,
+                # until this test closes the socket.
+                self.wait_for(admitted.is_file, timeout=10)
+                created = set(records.glob('*/*/*.json')) - before
+                self.assertEqual(len(created), 1)
+                request_id = created.pop().stem
+        finally:
+            release.touch()
+            armed.unlink()
         self.wait_state(request_id, 'COMPLETED')
 
     def test_16_head_error_has_no_body(self):
@@ -915,19 +962,20 @@ http.exthandler xrdhttptapeapi +notls libXrdHttpTapeApi.so
                 self.assertEqual(body, b'{}')
 
     def test_18_real_bridge_response_limit_closes_connection(self):
-        conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=10)
-        try:
-            status, _, body = self.request(
-                'GET', '/bridge-test/overflow', connection=conn)
-            self.assertEqual((status, body), (502, {}))
-            # Partial native replies close the bridge.
-            self.assertIsNone(conn.sock)
-            status, _, _ = self.request(
-                'GET', '/.well-known/wlcg-tape-rest-api', connection=conn)
-            self.assertEqual(status, 200)
-            self.assertIsNotNone(conn.sock)
-        finally:
-            conn.close()
+        with socket.create_connection(('127.0.0.1', self.port), 10) as sock:
+            sock.sendall(
+                b'GET /bridge-test/overflow HTTP/1.1\r\nHost: localhost\r\n'
+                b'Authorization: Bearer alice\r\n\r\n'
+            )
+            with sock.makefile('rb') as response:
+                status_line = response.readline()
+                self.assertTrue(status_line.startswith(b'HTTP/1.1 502 '))
+                headers = http.client.parse_headers(response)
+                self.assertEqual(headers.get('Content-Length'), '2')
+                self.assertEqual(response.read(2), b'{}')
+                self.assertEqual(response.read(1), b'')
+        status, _, _ = self.request('GET', '/.well-known/wlcg-tape-rest-api')
+        self.assertEqual(status, 200)
 
     def test_19_canonical_response_shapes(self):
         request_id = self.stage([{'path': '/a'}])
