@@ -2,6 +2,7 @@
 #define XRD_PREP_MEMORY_STORAGE_HH
 // Copyright (c) 2026 by the XRootD Collaboration. LGPL-3.0-or-later.
 #include "XrdOfs/XrdOfsPrepStorage.hh"
+#include <functional>
 #include <mutex>
 class MemoryStorage final : public XrdOfsPrepStorage {
 public:
@@ -9,6 +10,7 @@ public:
     std::mutex mutex;
     std::map<std::string, Record> records;
     bool writer = false, failCreate = false, failUpdates = false, failScan = false, failRead = false;
+    std::function<bool(const Record &)> failUpdateOnce;
     unsigned scans = 0, updates = 0;
   };
   std::shared_ptr<State> state;
@@ -35,6 +37,10 @@ public:
     std::lock_guard<std::mutex> guard(state->mutex);
     Check(r.id, expected); ++state->updates;
     state->records[r.id] = r; state->records[r.id].revision = expected + 1;
+    if (state->failUpdateOnce && state->failUpdateOnce(r)) {
+      state->failUpdateOnce = nullptr;
+      Error(EIO, true);
+    }
     if (state->failUpdates) Error(EIO, true);
     return expected + 1;
   }

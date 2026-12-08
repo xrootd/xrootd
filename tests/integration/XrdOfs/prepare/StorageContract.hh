@@ -4,6 +4,7 @@
 // Shared with out-of-tree backend tests; uses only the installed storage API.
 #include "XrdOfs/XrdOfsPrepStorage.hh"
 #include <gtest/gtest.h>
+#include <chrono>
 #include <functional>
 #include <set>
 #include <thread>
@@ -28,6 +29,10 @@ inline XrdOfsPrep::Record Record() {
   r.files.push_back(f);
   XrdOfsPrep::Operation op;
   op.id = r.id + ":1"; op.files = r.files;
+  op.kind = XrdOfsPrep::OperationKind::Stage;
+  op.state = XrdOfsPrep::OperationState::Done;
+  r.operations.push_back(op);
+  op.id = r.id + ":2";
   op.kind = XrdOfsPrep::OperationKind::Evict;
   op.state = XrdOfsPrep::OperationState::Failed; op.error = "rejected";
   r.operations.push_back(op);
@@ -65,13 +70,19 @@ inline void CheckRecord(const XrdOfsPrep::Record &r) {
   EXPECT_EQ(std::get<double>(a[4].data), 1.25);
   EXPECT_EQ(std::get<std::string>(a[5].data), std::string("a\0b", 3));
   EXPECT_EQ(std::get<std::string>(std::get<XrdOfsPrep::Value::Object>(a[6].data).at("nested").data), "value");
-  ASSERT_EQ(r.operations.size(), 1u);
+  ASSERT_EQ(r.operations.size(), 2u);
   EXPECT_EQ(r.operations[0].id, r.id + ":1");
-  EXPECT_EQ(r.operations[0].kind, XrdOfsPrep::OperationKind::Evict);
-  EXPECT_EQ(r.operations[0].state, XrdOfsPrep::OperationState::Failed);
-  EXPECT_EQ(r.operations[0].error, "rejected");
-  ASSERT_EQ(r.operations[0].files.size(), 1u);
-  EXPECT_EQ(r.operations[0].files[0].targetedMetadata->size(), 1u);
+  EXPECT_EQ(r.operations[0].kind, XrdOfsPrep::OperationKind::Stage);
+  EXPECT_EQ(r.operations[0].state, XrdOfsPrep::OperationState::Done);
+  EXPECT_EQ(r.operations[1].id, r.id + ":2");
+  EXPECT_EQ(r.operations[1].kind, XrdOfsPrep::OperationKind::Evict);
+  EXPECT_EQ(r.operations[1].state, XrdOfsPrep::OperationState::Failed);
+  EXPECT_EQ(r.operations[1].error, "rejected");
+  for (const auto &operation : r.operations) {
+    ASSERT_EQ(operation.files.size(), 1u);
+    ASSERT_TRUE(operation.files[0].targetedMetadata);
+    EXPECT_EQ(operation.files[0].targetedMetadata->size(), 1u);
+  }
 }
 inline void Contract(XrdOfsPrepStorage &store) {
   auto r = Record();
@@ -86,7 +97,12 @@ inline void Contract(XrdOfsPrepStorage &store) {
   auto change = [&] {
     auto changed = r; changed.deleted = true;
     try { if (store.Update(changed, 1) == 2) ++success; else ++other; }
-    catch (const std::system_error &ex) { if (ex.code().value() == EAGAIN) ++conflict; else ++other; }
+    catch (const XrdOfsPrep::StorageError &ex) {
+      if (ex.code().value() == EAGAIN && ex.outcome == Outcome::Unchanged)
+        ++conflict;
+      else
+        ++other;
+    }
     catch (...) { ++other; }
   };
   std::thread one(change), two(change); one.join(); two.join();
@@ -103,12 +119,14 @@ inline void Contract(XrdOfsPrepStorage &store) {
     auto entry = Record(); store.Create(entry); expected.insert(entry.id);
   }
   auto cursor = store.List(); ASSERT_TRUE(cursor);
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
   bool done = false;
-  for (unsigned pages = 0; pages < 100 && !done; ++pages) {
+  while (!done) {
+    ASSERT_LT(std::chrono::steady_clock::now(), deadline) << "storage cursor did not finish";
     auto page = cursor->Next(2); EXPECT_LE(page.ids.size(), 2u);
     actual.insert(page.ids.begin(), page.ids.end()); done = page.done;
   }
-  EXPECT_TRUE(done); EXPECT_EQ(actual, expected);
+  EXPECT_EQ(actual, expected);
   for (const auto &id : expected) store.Erase(id, 1);
 }
 }

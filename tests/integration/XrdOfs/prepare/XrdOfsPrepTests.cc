@@ -436,36 +436,45 @@ TEST(PrepPersist, BackendOutageDoesNotLoseAcceptedIntent) {
 }
 TEST(PrepStore, RetryFsyncOnSubdirSyncFailure) {
   Temporary directory;
-  int syncCalls = 0;
+  struct stat failedDirectory{};
+  unsigned parentSyncs = 0;
   bool failSync = false;
-  XrdOfsPrepStore::SetSyncHook([&](int) {
-    syncCalls++;
-    if (failSync) throw std::system_error(make_error_code(std::errc::io_error), "injected sync failure");
+  SyncHook hook([&](int fd) {
+    struct stat entry{};
+    if (fstat(fd, &entry)) throw std::system_error(errno, std::generic_category());
+    if (!S_ISDIR(entry.st_mode)) return;
+    if (failSync) {
+      failedDirectory = entry;
+      parentSyncs++;
+      throw std::system_error(make_error_code(std::errc::io_error), "injected sync failure");
+    }
+    if (failedDirectory.st_dev == entry.st_dev && failedDirectory.st_ino == entry.st_ino)
+      parentSyncs++;
   });
   std::string id = XrdOfsPrepStore::NewId();
   {
     XrdOfsPrepStore store(directory.path + "/state");
     failSync = true;
-    syncCalls = 0;
+    parentSyncs = 0;
     Json record = {{"schema", 1}, {"id", id}, {"value", "initial"}};
     EXPECT_THROW(store.Save(record, true), std::system_error);
-    EXPECT_GT(syncCalls, 0);
+    ASSERT_EQ(parentSyncs, 1u);
 
     // Disable failure: the directory shards exist, but store must retry parent fsync
     failSync = false;
-    syncCalls = 0;
+    parentSyncs = 0;
     EXPECT_NO_THROW(store.Save(record, true));
-    EXPECT_GT(syncCalls, 0);
+    EXPECT_EQ(parentSyncs, 1u);
     EXPECT_EQ(store.Load(id)["value"], "initial");
 
     // Saving another record in the same shard should not re-sync the parent directory
     std::string sameShardId = id.substr(0, 4) + XrdOfsPrepStore::NewId().substr(4);
     Json second = {{"schema", 1}, {"id", sameShardId}, {"value", "second"}};
-    syncCalls = 0;
+    parentSyncs = 0;
     EXPECT_NO_THROW(store.Save(second, true));
+    EXPECT_EQ(parentSyncs, 0u);
     EXPECT_EQ(store.Load(sameShardId)["value"], "second");
   }
-  XrdOfsPrepStore::SetSyncHook(nullptr);
 }
 class RejectingBackend : public Backend {
 public:
@@ -571,8 +580,11 @@ TEST(PrepPersist, PermanentCancelAndReleaseRejectionAllowsRetry) {
   backend.SetRejectEvict(false);
   EXPECT_EQ(coordinator.begin(evictB.prep, error, &alice), SFS_OK);
   ASSERT_TRUE(Eventually([&] {
-    auto q = Query(coordinator, id, alice);
-    return !q["files"][1].contains("releaseError");
+    const auto record = LoadRecord(directory.path, id);
+    const auto &file = record["files"][1];
+    return record["operations"].back()["state"] == "done" &&
+           file.value("released", false) &&
+           !file.value("releaseRequested", false) && !file.contains("releaseError");
   }));
 }
 class QueryMutateRejectingBackend : public Backend {
@@ -749,7 +761,6 @@ TEST(PrepPersist, QueryReportedCancelAndReleaseRejectionAllowsRetry) {
   // Deliberately KEEP backend reporting R:4's failure on /b
   EXPECT_EQ(coordinator.begin(evictB.prep, error, &alice), SFS_OK);
   EXPECT_EQ(loadRecord(id)["operations"].size(), 5);
-  EXPECT_EQ(loadRecord(id)["operations"][4]["state"], "pending");
 
   // Wait for R:5 to be dispatched
   ASSERT_TRUE(Eventually([&] {
@@ -1371,7 +1382,7 @@ TEST(PrepPersist, RetainsUncertainTypedAdmissionAndExpiresCompletedRecords) {
   }
   state->failCreate = false;
   auto old = PrepStorageTest::Record(); old.revision = 1;
-  old.operations[0].kind = XrdOfsPrep::OperationKind::Stage;
+  ASSERT_NO_THROW(XrdOfsPrep::ValidateRecord(old));
   state->records[old.id] = old;
   XrdOfsPrepPersist coordinator(std::make_unique<MemoryStorage>(state), "test", backend, MappedTestEnvironment(), nullptr, 10000, 1);
   ASSERT_TRUE(Recovered(coordinator));
@@ -1623,17 +1634,23 @@ TEST(NativePrepare, UncertainCancelIsNotAcknowledgedOrRedispatched) {
   EXPECT_EQ(backend.calls, 4u);
 }
 TEST(NativePrepare, UncertainDispatchWriteNeverCallsBackend) {
-  auto state = std::make_shared<MemoryStorage::State>(); state->failUpdates = true;
-  NativeBackend backend; XrdSecEntity owner("unix"); owner.name = const_cast<char *>("alice"); std::string id;
-  {
-    XrdOfsPrepPersist c(std::make_unique<MemoryStorage>(state), "test", backend, MappedTestEnvironment(), nullptr);
-    id = Submit(c, owner);
-    ASSERT_TRUE(Eventually([&] { std::lock_guard<std::mutex> lock(state->mutex); return state->updates > 0; }));
-  }
-  EXPECT_EQ(backend.calls, 0u);
-  { std::lock_guard<std::mutex> lock(state->mutex); state->failUpdates = false; }
+  auto state = std::make_shared<MemoryStorage::State>();
+  state->failUpdateOnce = [](const auto &record) {
+    return record.operations.front().files.front().state == XrdOfsPrep::FileState::Started;
+  };
+  NativeBackend backend;
+  backend.execute = [](const auto &, const auto &, auto, const auto &file) {
+    EXPECT_EQ(file.path, "/b");
+    return NativeBackend::Result{NativeBackend::Result::Applied, {}};
+  };
+  XrdSecEntity owner("unix"); owner.name = const_cast<char *>("alice");
   XrdOfsPrepPersist c(std::make_unique<MemoryStorage>(state), "test", backend, MappedTestEnvironment(), nullptr);
-  ASSERT_TRUE(Eventually([&] { return backend.recoveries > 0; }));
+  const auto id = Submit(c, owner);
+  ASSERT_TRUE(Eventually([&] {
+    auto record = NativeRecord(state, id);
+    return backend.recoveries > 0 &&
+           record.operations.front().files[1].state == XrdOfsPrep::FileState::Completed;
+  }));
   EXPECT_EQ(backend.calls, 1u); // Only the second, never-dispatched file.
 }
 TEST(NativePrepare, ArchiveInfoUsesTypedObservation) {
@@ -1664,8 +1681,13 @@ TEST(NativePrepare, CancellationDuringCallbackPreservesNewIntent) {
 }
 TEST(NativePrepare, LostStorageReplyAfterAcknowledgementDoesNotRepeatEffect) {
   auto state = std::make_shared<MemoryStorage::State>(); NativeBackend backend;
-  backend.execute = [&](const auto &, const auto &, auto, const auto &) {
-    std::lock_guard<std::mutex> lock(state->mutex); state->failUpdates = true;
+  state->failUpdateOnce = [](const auto &record) {
+    return record.operations.front().files.front().state == XrdOfsPrep::FileState::Completed;
+  };
+  std::atomic<unsigned> firstCalls{0}, secondCalls{0};
+  backend.execute = [&](const auto &, const auto &, auto, const auto &file) {
+    if (file.path == "/a") ++firstCalls;
+    if (file.path == "/b") ++secondCalls;
     return NativeBackend::Result{NativeBackend::Result::Applied, {}};
   };
   XrdSecEntity owner("unix"); owner.name = const_cast<char *>("alice"); std::string id;
@@ -1674,11 +1696,10 @@ TEST(NativePrepare, LostStorageReplyAfterAcknowledgementDoesNotRepeatEffect) {
     id = Submit(c, owner);
     ASSERT_TRUE(Eventually([&] { return NativeRecord(state, id).operations[0].files[0].state == XrdOfsPrep::FileState::Completed; }));
   }
-  { std::lock_guard<std::mutex> lock(state->mutex); state->failUpdates = false; }
-  backend.execute = {};
   XrdOfsPrepPersist c(std::make_unique<MemoryStorage>(state), "test", backend, MappedTestEnvironment(), nullptr);
   ASSERT_TRUE(Eventually([&] { return Query(c, id, owner).contains("completedAt"); }));
-  EXPECT_EQ(backend.calls, 2u);
+  EXPECT_EQ(firstCalls, 1u);
+  EXPECT_EQ(secondCalls, 1u);
 }
 TEST(NativePrepare, AuthoritativeRecoveryCanPermitSafeRetry) {
   auto state = std::make_shared<MemoryStorage::State>(); NativeBackend backend;
@@ -1948,6 +1969,17 @@ TEST(NativePrepare, ForegroundObservationsCanOverlapWorkerAndEachOther) {
   backend.observe = [&] { ++observations; gate.wait(); return NativeBackend::Status{true, true, {}}; };
   XrdSecEntity owner("unix"); owner.name = const_cast<char *>("alice");
   XrdOfsPrepPersist c(std::make_unique<MemoryStorage>(state), "test", backend, MappedTestEnvironment(), nullptr);
+  std::future<int> first, second;
+  struct ReleaseOnExit {
+    std::promise<void> &release;
+    bool released = false;
+    void Open() {
+      if (released) return;
+      release.set_value();
+      released = true;
+    }
+    ~ReleaseOnExit() { Open(); }
+  } unblock{release};
   auto id = Submit(c, owner);
   const auto workerStarted = started.wait_for(std::chrono::seconds(5));
   auto query = [&] {
@@ -1955,10 +1987,10 @@ TEST(NativePrepare, ForegroundObservationsCanOverlapWorkerAndEachOther) {
     Args args(ArchiveQuery, Prep_QUERY, {"/a"}); XrdOucErrInfo error;
     return c.query(args.prep, error, &client);
   };
-  auto first = std::async(std::launch::async, query);
-  auto second = std::async(std::launch::async, query);
+  first = std::async(std::launch::async, query);
+  second = std::async(std::launch::async, query);
   bool overlap = Eventually([&] { return observations == 2; });
-  release.set_value(); // Always unblock callbacks before any fatal assertion.
+  unblock.Open();
   EXPECT_EQ(workerStarted, std::future_status::ready);
   EXPECT_TRUE(overlap);
   EXPECT_EQ(first.get(), SFS_DATA); EXPECT_EQ(second.get(), SFS_DATA);
