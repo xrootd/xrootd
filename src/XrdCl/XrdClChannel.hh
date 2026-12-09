@@ -178,8 +178,9 @@ namespace XrdCl
 
       //------------------------------------------------------------------------
       //! Gives us access to the shared pointer that the postmaster holds for us
+      //! Also registers a TickGeneratorTask task for self
       //------------------------------------------------------------------------
-      void SetSelf( std::shared_ptr<Channel> &self );
+      void SetSelf( const std::shared_ptr<Channel> &self );
 
       //------------------------------------------------------------------------
       //! Used by the PostMaster to indicate the Channel should release all
@@ -198,7 +199,6 @@ namespace XrdCl
       XrdSysMutex            pMutex;
       AnyObject              pChannelData;
       InQueue                pIncoming;
-      TickGeneratorTask     *pTickGenerator;
       JobManager            *pJobManager;
       std::weak_ptr<Channel> pSelf;
   };
