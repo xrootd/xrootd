@@ -1827,7 +1827,10 @@ int XrdHttpProtocol::ChunkResp(const char *body, long long bodylen) {
     return -1;
   }
 
-  int r = ChunkRespFooter();
+  if (ChunkRespFooter()) {
+    XrdHttpMon::Record(CurrentReq, code);
+    return -1;
+  }
 
   if (content_length == 0 || bodylen == -1) { //final chunk
     // If for some reason we encounter issues with both network and the filesystem
@@ -1837,7 +1840,7 @@ int XrdHttpProtocol::ChunkResp(const char *body, long long bodylen) {
     XrdHttpMon::Record(CurrentReq, code);
   }
 
-  return r;
+  return 0;
 }
 
 /******************************************************************************/
