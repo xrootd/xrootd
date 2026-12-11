@@ -799,7 +799,11 @@ int XrdXrootdProtocol::do_Dirlist()
 // Check if the caller wants stat information as well
 //
    if (Request.dirlist.options[0] & (kXR_dstat | kXR_dcksm))
-      return do_DirStat(dp, ebuff, opaque);
+      {rc = do_DirStat(dp, ebuff, opaque);
+       dp->close();
+       delete dp;
+       return rc;
+      }
 
 // Start retreiving each entry and place in a local buffer with a trailing new
 // line character (the last entry will have a null byte). If we cannot fit a
@@ -943,10 +947,6 @@ int XrdXrootdProtocol::do_DirStat(XrdSfsDirectory *dp, char *pbuff,
                }
       }
 
-// Close the directory
-//
-   dp->close();
-   delete dp;
    if (!rc) {TRACEP(FS, "dirstat entries=" <<cnt <<" path=" <<argp->buff);}
    return rc;
 }
