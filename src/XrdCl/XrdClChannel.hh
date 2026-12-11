@@ -39,7 +39,6 @@ namespace XrdCl
   class Stream;
   class JobManager;
   class VirtualRedirector;
-  class TickGeneratorTask;
   class Job;
 
   //----------------------------------------------------------------------------
@@ -198,7 +197,6 @@ namespace XrdCl
       XrdSysMutex            pMutex;
       AnyObject              pChannelData;
       InQueue                pIncoming;
-      TickGeneratorTask     *pTickGenerator;
       JobManager            *pJobManager;
       std::weak_ptr<Channel> pSelf;
   };

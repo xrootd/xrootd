@@ -1,5 +1,6 @@
 add_unit_tests(
   SOURCES
+    XrdClChannel.cc
     XrdClEnv.cc
     XrdClJobManager.cc
     XrdClLocalFileHandler.cc
