@@ -2283,10 +2283,14 @@ int XrdOfs::prepare(      XrdSfsPrep       &pargs,      // In
 // supposed to apply authorization.
 //
    if (prepAuth)
-      while(tp)
-           {AUTHORIZE(client,0,AOP_Read,"prepare",tp->text,out_error);
+      {XrdOucTList *op = pargs.oinfo;
+       while(tp)
+           {XrdOucEnv pathEnv((op ? op->text : 0), 0, client);
+            AUTHORIZE(client,&pathEnv,AOP_Read,"prepare",tp->text,out_error);
             tp = tp->next;
+            if (op) op = op->next;
            }
+      }
 
 // If there is a prepare plugin, invoke it and return the result.
 //
