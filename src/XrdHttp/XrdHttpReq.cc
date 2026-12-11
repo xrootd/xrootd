@@ -406,6 +406,7 @@ int XrdHttpReq::parseFirstLine(char *line, int len) {
     // keepalive is disabled by default.
     if (!strcmp(p+1, "HTTP/1.0\r\n")) {
       keepalive = false;
+      m_http_1_0 = true;
     }
     line[pos] = ' ';
   }
@@ -1773,13 +1774,9 @@ XrdHttpReq::PostProcessChecksum(std::string &digest_header) {
 int
 XrdHttpReq::PostProcessListing(bool final_) {
 
-  if (xrdresp == kXR_error) {
-    prot->SendSimpleResp(httpStatusCode, NULL, NULL,
-                          httpErrorBody.c_str(), httpErrorBody.length(), false);
-    return -1;
-  }
+  if (xrdresp == kXR_error) return sendListingError();
 
-  if (stringresp.empty()) {
+  if (!m_listing_started) {
     // Start building the HTML response
     stringresp = "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Strict//EN\" \"http://www.w3.org/TR/xhtml1/DTD/xhtml1-strict.dtd\">\n"
             "<html xmlns=\"http://www.w3.org/1999/xhtml\">\n"
@@ -1902,7 +1899,6 @@ XrdHttpReq::PostProcessListing(bool final_) {
     }
   }
 
-  // If this was the last bunch of entries, send the buffer and empty it immediately
   if (final_) {
     stringresp += "</table></div><br><br><hr size=1>"
     "<p><span id=\"requestby\">Request by ";
@@ -1957,13 +1953,9 @@ XrdHttpReq::PostProcessListing(bool final_) {
     stringresp += "<p>Powered by XrdHTTP ";
     stringresp += XrdVSTRING;
     stringresp += " (CERN IT-SDC)</p>\n";
-
-    prot->SendSimpleResp(200, NULL, NULL, (char *) stringresp.c_str(), 0, keepalive);
-    stringresp.clear();
-    return keepalive ? 1 : -1;
   }
 
-  return 0;
+  return sendListingPart(200, NULL, NULL, final_);
 }
 
 int
@@ -2432,11 +2424,7 @@ int XrdHttpReq::PostProcessHTTPReq(bool final_) {
     case XrdHttpReq::rtPROPFIND:
     {
 
-      if (xrdresp == kXR_error) {
-        prot->SendSimpleResp(httpStatusCode, NULL, NULL,
-                             httpErrorBody.c_str(), httpErrorBody.length(), false);
-        return -1;
-      }
+      if (xrdresp == kXR_error) return sendListingError();
 
       switch (reqstate) {
 
@@ -2642,18 +2630,14 @@ int XrdHttpReq::PostProcessHTTPReq(bool final_) {
 
 
 
-          // If this was the last bunch of entries, send the buffer and empty it immediately
-          if (final_) {
+          // stringresp starts with the entry of the directory itself, from the stat
+          if (!m_listing_started) {
             std::string s = "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<D:multistatus xmlns:D=\"DAV:\" xmlns:ns1=\"http://apache.org/dav/props/\" xmlns:ns0=\"DAV:\">\n";
             stringresp.insert(0, s);
-            stringresp += "</D:multistatus>\n";
-            prot->SendSimpleResp(207, (char *) "Multi-Status", (char *) "Content-Type: text/xml; charset=\"utf-8\"",
-                    (char *) stringresp.c_str(), stringresp.length(), keepalive);
-            stringresp.clear();
-            return keepalive ? 1 : -1;
           }
+          if (final_) stringresp += "</D:multistatus>\n";
 
-          break;
+          return sendListingPart(207, "Multi-Status", "Content-Type: text/xml; charset=\"utf-8\"", final_);
         } // default reqstate
       } // switch reqstate
 
@@ -2746,6 +2730,47 @@ int XrdHttpReq::sendFooterError(const std::string &extra_text) {
   }
 }
 
+int XrdHttpReq::sendListingPart(int code, const char *desc, const char *header, bool final_) {
+  if (!m_listing_started) {
+    m_listing_started = true;
+    const int rc = m_http_1_0 ? prot->StartCloseDelimitedResp(code, desc, header)
+                              : prot->StartChunkedResp(code, desc, header, -1, keepalive);
+    if (rc) return -1;
+  }
+
+  // An empty chunk would end the body
+  if (!stringresp.empty()) {
+    const int rc = m_http_1_0 ? prot->CloseDelimitedResp(stringresp.c_str(), stringresp.size())
+                              : prot->ChunkResp(stringresp.c_str(), stringresp.size());
+    stringresp.clear();
+    if (rc) return -1;
+  }
+
+  if (!final_) return 0;
+
+  // HTTP/1.0: the close of the connection ends the body
+  if (m_http_1_0) {
+    prot->CloseDelimitedResp(nullptr, 0);
+    return -1;
+  }
+
+  if (prot->ChunkResp(nullptr, 0)) return -1;
+  return keepalive ? 1 : -1;
+}
+
+int XrdHttpReq::sendListingError() {
+  if (!m_listing_started) {
+    prot->SendSimpleResp(httpStatusCode, NULL, NULL,
+                         httpErrorBody.c_str(), httpErrorBody.length(), false);
+    return -1;
+  }
+
+  // After the status line, only the cut body tells the client
+  TRACEI(REQ, "Listing failed after its start: " << httpStatusCode << ": " << httpErrorBody);
+  prot->AbortResp();
+  return -1;
+}
+
 void XrdHttpReq::addAgeHeader(std::string &headers) {
   long object_age = time(NULL) - filemodtime;
   headers += std::string("Age: ") + std::to_string(object_age < 0 ? 0 : object_age);
@@ -2818,6 +2843,8 @@ void XrdHttpReq::reset() {
 
   m_trailer_headers = false;
   m_status_trailer = false;
+  m_http_1_0 = false;
+  m_listing_started = false;
 
   /// State machine to talk to the bridge
   reqstate = 0;
