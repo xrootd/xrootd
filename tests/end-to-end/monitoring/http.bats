@@ -68,6 +68,26 @@ start_own_server() {
     run -0 wait_for 10 collected "$MONITOR_RECORDS" '"HTTP_PROPFIND_207":\{"count":[1-9]'
 }
 
+# faults.cfg fails the listing of fail_stat_dir after its status line
+make_fail_stat_dir() {
+    mkdir -p "$SERVER_DATA/t$N/fail_stat_dir"
+    touch "$SERVER_DATA/t$N"/fail_stat_dir/file-{1..1000}
+}
+
+@test "the g-stream counts a PROPFIND whose listing fails partway as an XRootD error" {
+    make_fail_stat_dir
+    curl --silent --max-time 10 -o /dev/null -X PROPFIND -H 'Depth: 1' "$SERVER_HTTP/t$N/fail_stat_dir" || true
+    run -0 wait_for 10 collected "$MONITOR_RECORDS" \
+        '"HTTP_PROPFIND_207":\{"count":[0-9]+,"errors_network":[0-9]+,"errors_xrootd":[1-9]'
+}
+
+@test "the g-stream counts a GET whose listing fails partway as an XRootD error" {
+    make_fail_stat_dir
+    curl --silent --max-time 10 -o /dev/null "$SERVER_HTTP/t$N/fail_stat_dir" || true
+    run -0 wait_for 10 collected "$MONITOR_RECORDS" \
+        '"HTTP_GET_200":\{"count":[0-9]+,"errors_network":[0-9]+,"errors_xrootd":[1-9]'
+}
+
 @test "the summary report counts the responses with the status 403" {
     start_own_server
     curl --silent -o /dev/null --upload-file local.txt "$MINE_HTTP/readonly/t$N"

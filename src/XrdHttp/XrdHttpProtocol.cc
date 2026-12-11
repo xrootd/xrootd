@@ -1868,6 +1868,51 @@ int XrdHttpProtocol::ChunkRespFooter() {
 }
 
 /******************************************************************************/
+/*               S t a r t C l o s e D e l i m i t e d R e s p                */
+/******************************************************************************/
+
+int XrdHttpProtocol::StartCloseDelimitedResp(int code, const char *desc, const char *header_to_add) {
+  CurrentReq.setHttpStatusCode(code);
+  XrdHttpMon::Record(CurrentReq, code);
+
+  // No length, and "Connection: Close", which the end of the body needs
+  int r = StartSimpleResp(code, desc, header_to_add, -1, false);
+  if (r < 0) XrdHttpMon::Record(CurrentReq, code);
+  return r;
+}
+
+/******************************************************************************/
+/*                    C l o s e D e l i m i t e d R e s p                     */
+/******************************************************************************/
+
+int XrdHttpProtocol::CloseDelimitedResp(const char *body, int bodylen) {
+  const int code = CurrentReq.getInitialStatusCode();
+
+  if (body && SendData(body, bodylen)) {
+    XrdHttpMon::Record(CurrentReq, code);
+    return -1;
+  }
+
+  if (!body) XrdHttpMon::Record(CurrentReq, code);
+  return 0;
+}
+
+/******************************************************************************/
+/*                             A b o r t R e s p                              */
+/******************************************************************************/
+
+void XrdHttpProtocol::AbortResp() {
+  // Without close_notify, a TLS client sees the cut of a body without length
+  // (RFC 9112 section 9.8)
+  if (ssl) SSL_set_quiet_shutdown(ssl, 1);
+
+  // As the last chunk in ChunkResp
+  if (CurrentReq.xrdresp == kXR_error && CurrentReq.monState == XrdHttpMonState::ACTIVE)
+    CurrentReq.monState = XrdHttpMonState::ERR_PROT;
+  XrdHttpMon::Record(CurrentReq, CurrentReq.getInitialStatusCode());
+}
+
+/******************************************************************************/
 /*                        S e n d S i m p l e R e s p                         */
 /******************************************************************************/
   

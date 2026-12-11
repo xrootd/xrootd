@@ -8,6 +8,8 @@
 #include "XrdVersion.hh"
 
 #include <array>
+#include <cerrno>
+#include <cstdio>
 #include <cstdlib>
 #include <memory>
 #include <string>
@@ -129,6 +131,45 @@ class File final : public XrdOssWrapDF {
     std::unique_ptr<XrdOssDF> m_wrapped;
 };
 
+// The last component of a path
+std::string Leaf(const char *path) {
+    const std::string p(path);
+    return p.substr(p.find_last_of('/') + 1);
+}
+
+// Used by the listing tests in end-to-end/http: opening unlistable_dir fails.
+// fail_stat_dir has no autostat, and its 500th entry is fail_stat, whose stat
+// fails, thus its listing fails after the server sent the first parts.
+class Dir final : public XrdOssWrapDF {
+  public:
+    Dir(std::unique_ptr<XrdOssDF> wrapDF)
+        : XrdOssWrapDF(*wrapDF), m_wrapped(std::move(wrapDF)) {}
+
+    int Opendir(const char *path, XrdOucEnv &env) override {
+        const std::string leaf = Leaf(path);
+        if (leaf == "unlistable_dir") return -EACCES;
+        m_fail_stat = (leaf == "fail_stat_dir");
+        return wrapDF.Opendir(path, env);
+    }
+
+    int Readdir(char *buff, int blen) override {
+        if (m_fail_stat && ++m_entries == 500) {
+            snprintf(buff, blen, "fail_stat");
+            return 0;
+        }
+        return wrapDF.Readdir(buff, blen);
+    }
+
+    int StatRet(struct stat *buff) override {
+        return m_fail_stat ? -ENOTSUP : wrapDF.StatRet(buff);
+    }
+
+  private:
+    bool m_fail_stat{false};
+    int m_entries{0};
+    std::unique_ptr<XrdOssDF> m_wrapped;
+};
+
 class FileSystem final : public XrdOssWrapper {
   public:
     FileSystem(XrdOss *oss, XrdSysLogger *log, XrdOucEnv *envP)
@@ -139,6 +180,17 @@ class FileSystem final : public XrdOssWrapper {
     XrdOssDF *newFile(const char *user = 0) override {
         std::unique_ptr<XrdOssDF> wrapped(wrapPI.newFile(user));
         return new File(std::move(wrapped));
+    }
+
+    XrdOssDF *newDir(const char *tident) override {
+        std::unique_ptr<XrdOssDF> wrapped(wrapPI.newDir(tident));
+        return new Dir(std::move(wrapped));
+    }
+
+    int Stat(const char *path, struct stat *buff, int opts=0,
+             XrdOucEnv *envP=0) override {
+        if (Leaf(path) == "fail_stat") return -EIO;
+        return wrapPI.Stat(path, buff, opts, envP);
     }
 
     int Create(const char *tid, const char *path, mode_t mode,

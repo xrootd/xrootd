@@ -326,6 +326,17 @@ private:
   /// Send the footer of the chunk response
   int ChunkRespFooter();
 
+  /// Starts a response without length or chunks, whose body ends when the
+  //  connection closes (RFC 9112 section 6.3), for an HTTP/1.0 client
+  int StartCloseDelimitedResp(int code, const char *desc, const char *header_to_add);
+
+  /// Send a part of a close-delimited body; a NULL body ends the response
+  int CloseDelimitedResp(const char *body, int bodylen);
+
+  /// Ends a response which an error cut after its status line: nothing more
+  //  goes out, not even a TLS close_notify, and the monitoring records the end
+  void AbortResp();
+
   /// Gets a string that represents the IP address of the client. Must be freed
   char *GetClientIPStr();
 
