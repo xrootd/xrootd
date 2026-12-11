@@ -2282,14 +2282,22 @@ int XrdOfs::prepare(      XrdSfsPrep       &pargs,      // In
 // Run through the paths to make sure client can read each one unless we aren't
 // supposed to apply authorization.
 //
+// Each path has its own opaque, thus its own token. A token module maps a
+// token to a name only for the paths which the token covers, and puts that
+// name on the entity. Set the identity back to the login values before each
+// path, so that a path does not get the name mapped for an earlier one, and
+// after the last one, so that the rest of the request has the login identity.
+//
    if (prepAuth)
       {XrdOucTList *op = pargs.oinfo;
        while(tp)
            {XrdOucEnv pathEnv((op ? op->text : 0), 0, client);
+            if (client) { XrdSecEntityXtra::ResetRequestIdentity(*client); }
             AUTHORIZE(client,&pathEnv,AOP_Read,"prepare",tp->text,out_error);
             tp = tp->next;
             if (op) op = op->next;
            }
+       if (client) { XrdSecEntityXtra::ResetRequestIdentity(*client); }
       }
 
 // If there is a prepare plugin, invoke it and return the result.
