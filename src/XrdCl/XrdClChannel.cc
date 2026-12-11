@@ -42,8 +42,9 @@ namespace XrdCl
       //------------------------------------------------------------------------
       // Constructor
       //------------------------------------------------------------------------
-      TickGeneratorTask( XrdCl::Channel *channel, const std::string &hostId ):
-        pChannel( channel )
+      TickGeneratorTask( std::weak_ptr<XrdCl::Channel> channel,
+                         const std::string            &hostId ):
+        pChannel( std::move( channel ) )
       {
         std::string name = "TickGeneratorTask for: ";
         name += hostId;
@@ -51,31 +52,27 @@ namespace XrdCl
       }
 
       //------------------------------------------------------------------------
-      // Run the task
+      // Run the task. The strong reference keeps the Channel alive during the
+      // tick. Handlers called by the tick may drop other references, so this one
+      // may be the last, and the Channel is then destroyed when it goes out of
+      // scope, with no lock of this task held.
       //------------------------------------------------------------------------
       time_t Run( time_t now )
       {
-        XrdSysMutexHelper lck( pMtx );
-        if( !pChannel ) return 0;
+        std::shared_ptr<XrdCl::Channel> channel = pChannel.lock();
+        if( !channel ) return 0;
+
+        channel->Tick( now );
 
         using namespace XrdCl;
-        pChannel->Tick( now );
-
         Env *env = DefaultEnv::GetEnv();
         int timeoutResolution = DefaultTimeoutResolution;
         env->GetInt( "TimeoutResolution", timeoutResolution );
         return now+timeoutResolution;
       }
 
-      void Invalidate()
-      {
-        XrdSysMutexHelper lck( pMtx );
-        pChannel = 0;
-      }
-
     private:
-      XrdCl::Channel *pChannel;
-      XrdSysMutex     pMtx;
+      std::weak_ptr<XrdCl::Channel> pChannel;
   };
 
   //----------------------------------------------------------------------------
@@ -91,14 +88,9 @@ namespace XrdCl
     pPoller( poller ),
     pTransport( transport ),
     pTaskManager( taskManager ),
-    pTickGenerator( 0 ),
     pJobManager( jobManager )
   {
-    Env *env = DefaultEnv::GetEnv();
     Log *log = DefaultEnv::GetLog();
-
-    int  timeoutResolution = DefaultTimeoutResolution;
-    env->GetInt( "TimeoutResolution", timeoutResolution );
 
     pTransport->InitializeChannel( url, pChannelData );
     log->Debug( PostMasterMsg, "Creating new channel to: %s",
@@ -118,12 +110,6 @@ namespace XrdCl
     pStream->SetJobManager( jobManager );
     pStream->SetChannelData( &pChannelData );
     pStream->Initialize();
-
-    //--------------------------------------------------------------------------
-    // Register the task generating timeout events
-    //--------------------------------------------------------------------------
-    pTickGenerator = new TickGeneratorTask( this, pUrl.GetChannelId() );
-    pTaskManager->RegisterTask( pTickGenerator, ::time(0)+timeoutResolution );
   }
 
   //----------------------------------------------------------------------------
@@ -131,7 +117,6 @@ namespace XrdCl
   //----------------------------------------------------------------------------
   Channel::~Channel()
   {
-    pTickGenerator->Invalidate();
     pStream.reset();
     pTransport->FinalizeChannel( pChannelData );
   }
@@ -270,5 +255,14 @@ namespace XrdCl
   {
     pSelf = self;
     if( pStream ) pStream->SetChannel( pSelf );
+
+    //--------------------------------------------------------------------------
+    // Register the task generating timeout events. It needs the shared_ptr, so
+    // it can't be done in the constructor.
+    //--------------------------------------------------------------------------
+    int timeoutResolution = DefaultTimeoutResolution;
+    DefaultEnv::GetEnv()->GetInt( "TimeoutResolution", timeoutResolution );
+    pTaskManager->RegisterTask( new TickGeneratorTask( pSelf, pUrl.GetChannelId() ),
+                                ::time(0)+timeoutResolution );
   }
 }
