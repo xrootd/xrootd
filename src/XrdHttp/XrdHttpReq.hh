@@ -135,6 +135,12 @@ private:
   // after a response body has started
   bool m_status_trailer{false};
 
+  // The request line has HTTP/1.0, which allows no chunked response
+  bool m_http_1_0{false};
+
+  // The status line of a listing is out, thus an error can only cut its body
+  bool m_listing_started{false};
+
   int parseHost(char *);
 
   void parseScitag(const std::string & val);
@@ -202,6 +208,14 @@ private:
   // If requested by the client, sends any I/O errors that occur during the transfer
   // into a footer.
   int sendFooterError(const std::string &);
+
+  // Send stringresp as the next part of a listing, after the status line on
+  // the first part. Returns like PostProcessHTTPReq.
+  int sendListingPart(int code, const char *desc, const char *header, bool final_);
+
+  // Send the error of a listing, or cut its body after the status line.
+  // Returns -1.
+  int sendListingError();
 
   // Set the age header from the file modification time
   void addAgeHeader(std::string & headers);
