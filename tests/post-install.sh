@@ -22,7 +22,7 @@ for PROG in ${XRDCP} ${XRDFS} ${PYTHON}; do
 	fi
 done
 
-V=$(xrdcp --version 2>&1)
+V=$(${XRDCP} --version 2>&1)
 echo "Using ${XRDCP} (${V#v})"
 echo "Using ${PYTHON} ($(${PYTHON} --version))"
 ${PYTHON} -m pip show xrootd
@@ -30,3 +30,6 @@ ${PYTHON} -c 'import XRootD; print(XRootD)'
 ${PYTHON} -c 'import pyxrootd; print(pyxrootd)'
 ${PYTHON} -c 'from XRootD import client; print(client)'
 ${PYTHON} -c 'from XRootD import client; print(client.FileSystem("root://localhost"))'
+
+"${PYTHON}" "$(dirname "$0")/../python/tests/check_native.py" \
+    "${XRDCP}" "${XRDFS}" "${V#v}"
