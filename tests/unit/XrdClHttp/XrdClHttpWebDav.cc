@@ -25,14 +25,6 @@
 
 namespace {
 
-bool ParseProperties(const char *xml, XrdClHttp::WebDavProperties &properties)
-{
-    TiXmlDocument document;
-    document.Parse(xml);
-    return !document.Error() &&
-        XrdClHttp::ParseWebDavProperties(document.RootElement(), properties);
-}
-
 bool ParseResponseProperties(const char *xml,
                              XrdClHttp::WebDavProperties &properties)
 {
@@ -40,6 +32,13 @@ bool ParseResponseProperties(const char *xml,
     document.Parse(xml);
     return !document.Error() && XrdClHttp::ParseWebDavResponseProperties(
         document.RootElement(), properties);
+}
+
+bool ParseProperties(const char *xml, XrdClHttp::WebDavProperties &properties)
+{
+    const std::string response = std::string("<response><propstat>") +
+        xml + "</propstat></response>";
+    return ParseResponseProperties(response.c_str(), properties);
 }
 
 }
@@ -139,4 +138,21 @@ TEST(WebDavParserTest, RequiresSuccessfulPropstatEntry)
         "<d:status>HTTP/1.1 404 Not Found</d:status><d:prop/>"
         "</d:propstat>"
         "</d:response>", properties));
+}
+
+TEST(WebDavParserTest, CombinesSuccessfulPropertyGroups)
+{
+    XrdClHttp::WebDavProperties properties;
+    ASSERT_TRUE(ParseResponseProperties(
+        "<d:response xmlns:d=\"DAV:\">"
+        "<d:propstat><d:prop><d:executable>T</d:executable></d:prop>"
+        "<d:status>HTTP/1.1 200 OK</d:status></d:propstat>"
+        "<d:propstat><d:prop><d:getcontentlength>123</d:getcontentlength>"
+        "</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>"
+        "<d:propstat><d:prop><d:executable>F</d:executable></d:prop>"
+        "<d:status>HTTP/1.1 404 Not Found</d:status></d:propstat>"
+        "</d:response>", properties));
+
+    EXPECT_TRUE(properties.m_is_executable);
+    EXPECT_EQ(properties.m_size, 123);
 }

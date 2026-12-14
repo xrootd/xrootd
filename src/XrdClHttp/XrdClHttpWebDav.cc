@@ -38,13 +38,36 @@ XrdClHttp::WebDavElementNameEquals(const TiXmlElement *element,
     return !strcasecmp(separator ? separator + 1 : name, expected);
 }
 
-bool
-XrdClHttp::ParseWebDavProperties(TiXmlElement *prop,
-                                 WebDavProperties &properties)
-{
-    if (!prop) return false;
+namespace {
 
-    bool has_size = false;
+TiXmlElement *SuccessfulProperties(TiXmlElement *propstat)
+{
+    if (!WebDavElementNameEquals(propstat, "propstat")) return nullptr;
+
+    TiXmlElement *prop = nullptr;
+    for (auto child = propstat->FirstChildElement(); child != nullptr;
+         child = child->NextSiblingElement()) {
+        if (WebDavElementNameEquals(child, "prop")) {
+            prop = child;
+        } else if (WebDavElementNameEquals(child, "status")) {
+            const char *text = child->GetText();
+            if (!text) return nullptr;
+            auto value = trim_view(text);
+            auto begin = value.find(' ');
+            if (begin == std::string_view::npos) return nullptr;
+            begin = value.find_first_not_of(' ', begin);
+            if (begin == std::string_view::npos) return nullptr;
+            auto code = value.substr(begin, value.find(' ', begin) - begin);
+            if (code.size() != 3 || code[0] != '2' ||
+                code.find_first_not_of("0123456789") != std::string_view::npos)
+                return nullptr;
+        }
+    }
+    return prop;
+}
+
+bool ReadProperties(TiXmlElement *prop, WebDavProperties &properties)
+{
     for (auto child = prop->FirstChildElement(); child != nullptr;
          child = child->NextSiblingElement()) {
         if (WebDavElementNameEquals(child, "resourcetype")) {
@@ -70,7 +93,6 @@ XrdClHttp::ParseWebDavProperties(TiXmlElement *prop,
                 return false;
             }
             properties.m_size = size;
-            has_size = true;
         } else if (WebDavElementNameEquals(child, "getlastmodified")) {
             auto last_modified = child->GetText();
             if (!last_modified) return false;
@@ -87,11 +109,9 @@ XrdClHttp::ParseWebDavProperties(TiXmlElement *prop,
         }
     }
 
-    if (properties.m_is_dir) {
-        if (!has_size) properties.m_size = 0;
-        return true;
-    }
-    return has_size;
+    return true;
+}
+
 }
 
 bool
@@ -100,44 +120,18 @@ XrdClHttp::ParseWebDavResponseProperties(TiXmlElement *response,
 {
     if (!response) return false;
 
-    for (auto propstat = response->FirstChildElement(); propstat != nullptr;
-         propstat = propstat->NextSiblingElement()) {
-        if (!WebDavElementNameEquals(propstat, "propstat")) continue;
-
-        TiXmlElement *prop = nullptr;
-        TiXmlElement *status = nullptr;
-        for (auto child = propstat->FirstChildElement(); child != nullptr;
-             child = child->NextSiblingElement()) {
-            if (WebDavElementNameEquals(child, "prop")) {
-                prop = child;
-            } else if (WebDavElementNameEquals(child, "status")) {
-                status = child;
-            }
-        }
-
-        if (status) {
-            const char *text = status->GetText();
-            if (!text) continue;
-            auto value = trim_view(text);
-            auto code_begin = value.find(' ');
-            if (code_begin == std::string_view::npos) continue;
-            code_begin = value.find_first_not_of(' ', code_begin);
-            if (code_begin == std::string_view::npos) continue;
-            auto code_end = value.find(' ', code_begin);
-            auto code_limit = value.data() +
-                (code_end == std::string_view::npos ? value.size() : code_end);
-
-            int code = 0;
-            auto result = std::from_chars(
-                value.data() + code_begin, code_limit, code);
-            if (result.ec != std::errc() || result.ptr != code_limit ||
-                code < 200 || code >= 300) {
-                continue;
-            }
-        }
-
-        if (!prop) return false;
-        return ParseWebDavProperties(prop, properties);
+    // Servers may group the requested properties in separate propstats.
+    // Validate the size only after the resource type and all groups are known.
+    WebDavProperties parsed;
+    for (auto group = response->FirstChildElement(); group != nullptr;
+         group = group->NextSiblingElement()) {
+        auto prop = SuccessfulProperties(group);
+        if (prop && !ReadProperties(prop, parsed)) return false;
     }
-    return false;
+    if (parsed.m_size < 0) {
+        if (!parsed.m_is_dir) return false;
+        parsed.m_size = 0;
+    }
+    properties = parsed;
+    return true;
 }

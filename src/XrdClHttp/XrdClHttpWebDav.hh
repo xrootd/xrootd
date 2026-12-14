@@ -39,12 +39,8 @@ struct WebDavProperties {
 bool WebDavElementNameEquals(const TiXmlElement *element,
                              const char *expected);
 
-// Parse the standard properties returned by a WebDAV PROPFIND response.
-// Collections may omit their content length; regular resources may not.
-bool ParseWebDavProperties(TiXmlElement *prop, WebDavProperties &properties);
-
-// Select a successful propstat from a WebDAV response and parse its
-// properties. Explicitly unsuccessful propstat entries are ignored.
+// Combine successful propstats from one response. Collections may omit
+// their content length; regular resources may not.
 bool ParseWebDavResponseProperties(TiXmlElement *response,
                                    WebDavProperties &properties);
 
