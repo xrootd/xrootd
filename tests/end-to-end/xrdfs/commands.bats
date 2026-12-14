@@ -179,8 +179,16 @@ teardown() {
     run -0 xrdfs "$URL" ls
 }
 
-@test "ls with -R and -Z and -C together is not valid" {
-    run ! xrdfs "$URL" ls -l -u -R -D -Z -C "$D"
+@test "ls accepts separate and combined flags without a limit on their number" {
+    run -0 xrdfs "$URL" ls -l -u -R -D -Z -C "$D"
+    assert_output --partial "$F"
+    local separate=$output
+    run -0 xrdfs "$URL" ls -luRDZC "$D"
+    assert_output "$separate"
+}
+
+@test "ls rejects multiple paths" {
+    run ! xrdfs "$URL" ls "$D" "$F"
     assert_output --partial 'Invalid arguments'
 }
 
@@ -723,8 +731,10 @@ teardown() {
     run ! xrdfs "$URL" xattr "$F" list extra
 }
 
-@test "xattr without an operation fails" {
-    run ! xrdfs "$URL" xattr "$F"
+@test "xattr without an operation lists virtual attributes" {
+    run -0 xrdfs "$URL" xattr "$F"
+    assert_output --partial 'xroot.cksum = adler32 '
+    assert_output --partial 'xroot.space = '
 }
 
 @test "xattr get without a name fails" {
