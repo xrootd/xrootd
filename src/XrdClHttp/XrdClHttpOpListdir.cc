@@ -41,6 +41,21 @@ bool ElementNameEquals(const TiXmlElement *element, const char *expected)
     return !strcasecmp(separator ? separator + 1 : name, expected);
 }
 
+// Compare the path component of an absolute URI or a DAV path. Collections
+// can be returned with a trailing slash even when the request omitted it.
+std::string_view DavPath(std::string_view href)
+{
+    href = href.substr(0, href.find_first_of("?#"));
+    const auto scheme = href.find("://");
+    if (scheme != std::string_view::npos) {
+        const auto start = href.find('/', scheme + 3);
+        if (start == std::string_view::npos) return "/";
+        href.remove_prefix(start);
+    }
+    while (href.size() > 1 && href.back() == '/') href.remove_suffix(1);
+    return href;
+}
+
 }
 
 CurlListdirOp::CurlListdirOp(XrdCl::ResponseHandler *handler, const std::string &url, const std::string &host_addr,
@@ -110,7 +125,7 @@ bool CurlListdirOp::ParseProp(DavEntry &entry, TiXmlElement *prop)
             }
             try {
                 entry.m_size = std::stoll(size);
-            } catch (std::invalid_argument &e) {
+            } catch (const std::exception &) {
                 return false;
             }
         } else if (ElementNameEquals(child, "getlastmodified")) {
@@ -153,19 +168,14 @@ CurlListdirOp::ParseResponse(TiXmlElement *response)
             if (href == nullptr) {
                 return {entry, false};
             }
-            // NOTE: This is not particularly robust; it assumes that the server is only returning
-            // a depth of exactly one.
-            std::string_view href_str(href);
-            auto first_non_slash = href_str.find_last_not_of('/');
-            if (first_non_slash != std::string_view::npos) {
-                href_str = href_str.substr(0, first_non_slash + 1);
+            const auto path = DavPath(href);
+            if (path.empty()) return {entry, false};
+            if (path == DavPath(GetUrl())) {
+                // A Depth: 1 response can put the collection anywhere.
+                return {entry, true};
             }
-            auto last_slash = href_str.find_last_of('/');
-            if (last_slash != std::string_view::npos) {
-                entry.m_name = href_str.substr(last_slash + 1);
-            } else {
-                entry.m_name = href;
-            }
+            const auto slash = path.find_last_of('/');
+            entry.m_name = slash == std::string_view::npos ? path : path.substr(slash + 1);
             continue;
         }
         if (!ElementNameEquals(child, "propstat")) {
@@ -181,7 +191,7 @@ CurlListdirOp::ParseResponse(TiXmlElement *response)
             }
         }
     }
-    return {entry, success};
+    return {entry, success && !entry.m_name.empty()};
 }
 
 void
@@ -206,7 +216,6 @@ CurlListdirOp::Success()
         Fail(XrdCl::errErrorResponse, kXR_FSError, "Server responded to directory listing unexpected XML root");
         return;
     }
-    bool skip = true;
     for (auto response = elem->FirstChildElement(); response != nullptr; response = response->NextSiblingElement()) {
         if (!ElementNameEquals(response, "response")) {
             continue;
@@ -218,19 +227,12 @@ CurlListdirOp::Success()
             Fail(XrdCl::errErrorResponse, kXR_FSError, "Server responded with invalid directory listing");
             return;
         }
-        // Skip the first entry in the response, which is the directory itself
-        if (skip) {
-            skip = false;
-        } else {
-            uint32_t flags = XrdCl::StatInfo::Flags::IsReadable;
-            if (entry.m_isdir) {
-                flags |= XrdCl::StatInfo::Flags::IsDir;
-            }
-            if (entry.m_isexec) {
-                flags |= XrdCl::StatInfo::Flags::XBitSet;
-            }
-            dirlist->Add(new XrdCl::DirectoryList::ListEntry(m_host_addr, entry.m_name, new XrdCl::StatInfo("nobody", entry.m_size, flags, entry.m_lastmodified)));
-        }
+        if (entry.m_name.empty()) continue;
+        uint32_t flags = XrdCl::StatInfo::Flags::IsReadable;
+        if (entry.m_isdir) flags |= XrdCl::StatInfo::Flags::IsDir;
+        if (entry.m_isexec) flags |= XrdCl::StatInfo::Flags::XBitSet;
+        dirlist->Add(new XrdCl::DirectoryList::ListEntry(m_host_addr, entry.m_name,
+            new XrdCl::StatInfo("nobody", entry.m_size, flags, entry.m_lastmodified)));
     }
 
     m_logger->Debug(kLogXrdClHttp, "Successful propfind directory listing operation on %s (%u items)", m_url.c_str(), static_cast<unsigned>(dirlist->GetSize()));

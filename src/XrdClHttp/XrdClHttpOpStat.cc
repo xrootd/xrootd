@@ -171,7 +171,11 @@ CurlStatOp::ParseProp(TiXmlElement *prop) {
         if (ElementNameEquals(child, "getcontentlength")) {
             auto len = child->GetText();
             if (len) {
-                m_length = std::stoll(len);
+                try {
+                    m_length = std::stoll(len);
+                } catch (const std::exception &) {
+                    return {-1, false};
+                }
             }
         } else if (ElementNameEquals(child, "resourcetype")) {
             m_is_dir = false;
