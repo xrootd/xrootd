@@ -344,7 +344,7 @@ jobs:
 
     steps:
     - name: Install dependencies with Homebrew
-      run: brew install googletest libzip nlohmann-json python-setuptools
+      run: brew install googletest jq libzip nlohmann-json python-setuptools
 
     - name: Install Python dependencies with pip
       run: python3 -m pip install --user --break-system-packages pytest
