@@ -52,8 +52,8 @@ XrdSutPFBuf::XrdSutPFBuf(const XrdSutPFBuf &b)
    //Copy constructor
 
    buf = 0;
-   len = 0; 
-   if (b.buf) {
+   len = 0;
+   if (b.buf && b.len > 0) {
       buf = new char[b.len];
       if (buf) {
          memcpy(buf,b.buf,b.len);
@@ -160,8 +160,10 @@ char *XrdSutPFEntry::AsString() const
    char smt[20] = {0};
    XrdSutTimeString(mtime,smt);
 
-   sprintf(pbuf,"st:%d cn:%d  buf:%d,%d,%d,%d modified:%s name:%s",
-           status,cnt,buf1.len,buf2.len,buf3.len,buf4.len,smt,name);
+   snprintf(pbuf,sizeof(pbuf),
+            "st:%d cn:%d  buf:%d,%d,%d,%d modified:%s name:%s",
+            status,cnt,buf1.len,buf2.len,buf3.len,buf4.len,smt,
+            name ? name : "");
  
    return pbuf;
 }
@@ -171,14 +173,17 @@ XrdSutPFEntry& XrdSutPFEntry::operator=(const XrdSutPFEntry &e)
 {
    // Assign entry e to local entry.
 
-   SetName(name);
+   if (this == &e)
+      return (*this);
+
+   SetName(e.name);
    status = e.status;
    cnt    = e.cnt;            // counter
    mtime  = e.mtime;          // time of last modification / creation
-   buf1.SetBuf(e.buf1.buf);
-   buf2.SetBuf(e.buf2.buf);
-   buf3.SetBuf(e.buf3.buf);
-   buf4.SetBuf(e.buf4.buf);
+   buf1.SetBuf(e.buf1.buf, e.buf1.len);
+   buf2.SetBuf(e.buf2.buf, e.buf2.len);
+   buf3.SetBuf(e.buf3.buf, e.buf3.len);
+   buf4.SetBuf(e.buf4.buf, e.buf4.len);
 
    return (*this);
 }

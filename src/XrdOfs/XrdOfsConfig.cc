@@ -111,6 +111,38 @@ namespace
 int SetMode(const char *path, mode_t mode) {return chmod(path, mode);}
 
 std::vector<std::string> csList; // Configured checksums
+
+/* Function: xtpcLocal
+
+   Purpose:  To parse the directives of the TPC handler of XrdHttp, which also
+             apply to the copy program of ofs.tpc:
+
+             tpc.allow {local | private}
+             tpc.deny  {local | private}
+
+             local     a third-party copy can use a local host (loopback,
+                       link-local or unspecified address). The default is
+                       deny. The copy program gets XRD_RESTRICTEDALLOWLOCAL=1.
+             private   only XrdHttpTpc uses it; the OFS ignores it.
+
+   Output: 0 upon success or !0 upon failure.
+*/
+
+int xtpcLocal(XrdOucStream &Config, XrdSysError &Eroute, bool allow)
+{
+   const char *dname = (allow ? "tpc.allow" : "tpc.deny");
+   const char *val = Config.GetWord();
+
+   if (!val || !*val)
+      {Eroute.Emsg("Config", dname, "value not specified"); return 1;}
+
+   if (!strcmp(val, "local")) XrdOfsTPCParms::Cfg.allowLocal = allow;
+      else if (strcmp(val, "private"))
+              {Eroute.Emsg("Config", dname, "value is invalid -", val);
+               return 1;
+              }
+   return 0;
+}
 }
 
 /******************************************************************************/
@@ -209,6 +241,12 @@ int XrdOfs::Configure(XrdSysError &Eroute, XrdOucEnv *EnvInfo) {
                     else if (!strcmp(var, "oss.defaults")
                          ||  !strcmp(var, "all.export"))
                             {xexp(Config, Eroute, *var == 'a');
+                             Config.noEcho();
+                            }
+                    else if (!strcmp(var, "tpc.allow")
+                         ||  !strcmp(var, "tpc.deny"))
+                            {if (xtpcLocal(Config, Eroute, var[4] == 'a'))
+                                {Config.Echo(); NoGo = 1;}
                              Config.noEcho();
                             }
                 }

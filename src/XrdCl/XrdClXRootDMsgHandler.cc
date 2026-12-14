@@ -25,6 +25,7 @@
 #include "XrdCl/XrdClXRootDMsgHandler.hh"
 #include "XrdCl/XrdClLog.hh"
 #include "XrdCl/XrdClDefaultEnv.hh"
+#include "XrdCl/XrdClRestricted.hh"
 #include "XrdCl/XrdClConstants.hh"
 #include "XrdCl/XrdClXRootDTransport.hh"
 #include "XrdCl/XrdClMessage.hh"
@@ -647,6 +648,21 @@ namespace XrdCl
           pStatus = Status( stError, errInvalidRedirectURL );
           log->Error( XRootDMsg, "[%s] Got invalid redirection URL: %s",
                       pUrl.GetHostId().c_str(), urlInfo.c_str() );
+          HandleResponse();
+          return;
+        }
+
+        //----------------------------------------------------------------------
+        // In the restricted mode, the server must not send us to a local file
+        // or to a protocol that needs a plug-in. Check before the decision to
+        // give the URL to the caller, because the caller can follow it.
+        //----------------------------------------------------------------------
+        if( Restricted::IsOn() && !Restricted::IsRedirectAllowed( newUrl ) )
+        {
+          pStatus = Status( stError, errInvalidRedirectURL );
+          log->Error( XRootDMsg, "[%s] Restricted mode: refused redirection "
+                      "to %s", pUrl.GetHostId().c_str(),
+                      newUrl.GetObfuscatedURL().c_str() );
           HandleResponse();
           return;
         }
@@ -1694,6 +1710,15 @@ namespace XrdCl
           return Status( stError, errInvalidResponse );
         }
 
+        //----------------------------------------------------------------------
+        // The page reader sized the digests for the requested length, but a
+        // read at the end of the file can return less data. Keep only the
+        // checksums of the pages which have data.
+        //----------------------------------------------------------------------
+        int fLen, lLen;
+        pCrc32cDigests.resize( XrdOucPgrwUtils::csNum( chunk.offset, currentOffset,
+                                                       fLen, lLen ) );
+
         AnyObject *obj   = new AnyObject();
         PageInfo *pgInfo = new PageInfo( chunk.offset, currentOffset, chunk.buffer,
                                          std::move( pCrc32cDigests) );
@@ -2008,7 +2033,7 @@ namespace XrdCl
       case kXR_open:
       {
         uint16_t refresh = kXR_refresh;
-        req->locate.options &= (~refresh);
+        req->open.options &= (~refresh);
         break;
       }
     }
@@ -2322,7 +2347,7 @@ namespace XrdCl
 
       case kXR_open:
       {
-        req->locate.options |= kXR_refresh;
+        req->open.options |= kXR_refresh;
         break;
       }
     }

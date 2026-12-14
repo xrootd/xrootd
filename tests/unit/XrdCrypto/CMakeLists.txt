@@ -1,0 +1,12 @@
+add_unit_tests(
+  SOURCES
+    XrdCryptoFactory.cc
+    XrdCryptosslX509.cc
+    XrdCryptosslgsiAux.cc
+  LIBRARIES
+    XrdCrypto
+    XrdUtils
+    OpenSSL::Crypto
+  INCLUDE_DIRECTORIES
+    ${PROJECT_SOURCE_DIR}/tests/common
+)

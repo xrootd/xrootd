@@ -1756,10 +1756,10 @@ int XrdSecProtocolgsi::Authenticate(XrdSecCredentials *cred,
    EPNAME("Authenticate");
 
    //
-   // If cred buffer is two small or empty assume host protocol
+   // An incomplete first message is an authentication failure, not host auth.
    if (cred->size <= (int)XrdSecPROTOIDLEN || !cred->buffer) {
-      strncpy(Entity.prot, "host", sizeof(Entity.prot));
-      return 0;
+      return ErrS(Entity.tident, ei, 0, 0, 0, kGSErrNoCreds,
+                  "incomplete authentication credentials");
    }
 
    // Handshake vars conatiner must be initialized at this point
@@ -1813,6 +1813,17 @@ int XrdSecProtocolgsi::Authenticate(XrdSecCredentials *cred,
    // The step indicates what we are supposed to do
    step = bpar->GetStep();
    stepstr = ClientStepStr(step);
+   //
+   // The client must send the step which we asked for. A step out of order
+   // can replace a chain of the handshake by a chain of the cache, and the
+   // end of the handshake then deletes the chain of the cache.
+   int expected = kXGC_certreq;
+   if (hs->LastStep == kXGS_cert)
+      expected = kXGC_cert;
+   else if (hs->LastStep == kXGS_pxyreq)
+      expected = kXGC_sigpxy;
+   if (step != expected)
+      return ErrS(hs->ID,ei,bpar,0,0,kGSErrBadOpt,"unexpected step",stepstr);
    // Dump, if requested
    XrdOucString bmsg;
    if (QTRACE(Dump)) {
@@ -3665,9 +3676,13 @@ int XrdSecProtocolgsi::ServerDoCertreq(XrdSutBuffer *br, XrdSutBuffer **bm,
    br->Deactivate(kXRS_issuer_hash);
 
    //
-   // Get options, if any
-   if (br->UnmarshalBucket(kXRS_clnt_opts, hs->Options) == 0)
+   // Get options, if any. Keep only the options of the client: with
+   // kOptsDelChn, the end of the handshake deleted the CA chain of the cache.
+   kXR_int32 clntOpts = 0;
+   if (br->UnmarshalBucket(kXRS_clnt_opts, clntOpts) == 0) {
+      hs->Options = clntOpts & kOptsClient;
       br->Deactivate(kXRS_clnt_opts);
+   }
 
    // We are done
    return 0;
@@ -4981,6 +4996,16 @@ int XrdSecProtocolgsi::ParseCrypto(String clist)
             }
          } else {
             otherHasPad = false;
+         }
+         // A server uses only the modules of its configuration: the list
+         // comes from the client
+         if (srvMode) {
+            int i = 0;
+            while (i < ncrypt && hs->CryptoMod != cryptName[i]) i++;
+            if (i >= ncrypt) {
+               DEBUG("module not in the configuration: skip");
+               continue;
+            }
          }
          // Load the crypto factory
          if ((sessionCF = 

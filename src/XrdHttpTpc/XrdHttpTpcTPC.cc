@@ -10,8 +10,10 @@
 
 #include "XrdXrootd/XrdXrootdRedirHelper.hh"
 #include "XrdXrootd/XrdXrootdTpcMon.hh"
+#include "XrdXrootd/XrdXrootdXPath.hh"
 #include "XrdOuc/XrdOucPrivateUtils.hh"
 #include "XrdOuc/XrdOucTUtils.hh"
+#include "XrdOuc/XrdOucUtils.hh"
 #include "XrdHttpTpc/XrdHttpTpcUtils.hh"
 #include "XrdHttp/XrdHttpUtils.hh"
 
@@ -399,6 +401,16 @@ int TPCHandler::ProcessReq(XrdHttpExtReq &req) {
     if (req.verb == "OPTIONS") {
         return ProcessOptionsReq(req);
     }
+    // The handler opens the local file directly, so it applies the path and
+    // export checks of the native protocol first.
+    auto exported = [this](const char *path, int plen) {
+        return m_exports->Validate(path, plen);
+    };
+    if (!XrdOucUtils::CheckExportPath(req.resource, exported)) {
+        const char *msg = "COPY rejected: the local path is outside the exported paths";
+        m_log.Emsg("ProcessReq", msg, req.resource.c_str());
+        return req.SendSimpleResp(403, NULL, NULL, msg, 0);
+    }
     auto header = XrdOucTUtils::caseInsensitiveFind(req.headers,"credential");
     if (header != req.headers.end()) {
         if (header->second != "none") {
@@ -587,6 +599,10 @@ int TPCHandler::OpenWaitStall(XrdSfsFile &fh, const std::string &resource,
                       const std::string &authz)
 {
     int open_result;
+    // A positive result is a stall, and the value is how many seconds to wait.
+    // A manager does this while it asks which server should create the file.
+    // Retry the open after waiting. Returning the stall used to fail the copy.
+    int stalls = 0;
     while (1) {
         int orig_ucap = fh.error.getUCap();
         fh.error.setUCap(orig_ucap | XrdOucEI::uIPv64);
@@ -606,10 +622,18 @@ int TPCHandler::OpenWaitStall(XrdSfsFile &fh, const std::string &resource,
         }
         open_result = fh.open(path.c_str(), mode, openMode, &sec, opaque.c_str());
 
-        if ((open_result == SFS_STALL) || (open_result == SFS_STARTED)) {
+        if (open_result >= SFS_STALL) {
+            int secs_to_stall = open_result;
+            if (secs_to_stall > 30) secs_to_stall = 30;
+            if (++stalls > 8) break;
+            std::this_thread::sleep_for(std::chrono::seconds(secs_to_stall));
+            continue;
+        }
+        if (open_result == SFS_STARTED) {
             int secs_to_stall = fh.error.getErrInfo();
-            if (open_result == SFS_STARTED) {secs_to_stall = secs_to_stall/2 + 5;}
-            std::this_thread::sleep_for (std::chrono::seconds(secs_to_stall));
+            if (secs_to_stall < 1) secs_to_stall = 1;
+            secs_to_stall = secs_to_stall/2 + 5;
+            std::this_thread::sleep_for(std::chrono::seconds(secs_to_stall));
         }
         break;
     }
@@ -1303,7 +1327,7 @@ int TPCHandler::ProcessPullReq(const std::string &resource, XrdHttpExtReq &req) 
         fh->close();
         return resp_result;
     }
-    Stream stream(std::move(fh), streams * m_pipelining_multiplier, streams > 1 ? m_block_size : m_small_block_size, m_log);
+    Stream stream(std::move(fh), streams * m_buffers_per_stream, streams > 1 ? m_block_size : m_small_block_size, m_log);
     State state(0, stream, curl, false, req.tpcForwardCreds);
     state.SetupHeaders(req);
     state.SetContentLength(sourceFileContentLength);

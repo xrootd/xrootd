@@ -1,0 +1,10 @@
+add_unit_tests(
+  SOURCES
+    XrdTlsNotaryUtils.cc
+    XrdTlsTempCA.cc
+  LIBRARIES
+    XrdUtils
+    OpenSSL::Crypto
+  INCLUDE_DIRECTORIES
+    ${PROJECT_SOURCE_DIR}/tests/common
+)

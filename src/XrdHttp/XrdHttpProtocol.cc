@@ -33,6 +33,7 @@
 #include "XrdSys/XrdSysE2T.hh"
 #include "XrdSys/XrdSysTimer.hh"
 #include "XrdOuc/XrdOucPinLoader.hh"
+#include "XrdSec/XrdSecEntityXtra.hh"
 #include "XrdHttpMon.hh"
 #include "XrdHttpTrace.hh"
 #include "XrdHttpProtocol.hh"
@@ -49,15 +50,21 @@
 #include "XrdHttpCors/XrdHttpCors.hh"
 
 #include <charconv>
+#include <chrono>
+#include <climits>
+#include <optional>
+#include <poll.h>
 #include <openssl/err.h>
 #include <openssl/ssl.h>
 #include <vector>
 #include <arpa/inet.h>
+#include <sys/socket.h>
 #include <sstream>
 #include <cctype>
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <algorithm>
+#include <utility>
 
 #define XRHTTP_TK_GRACETIME     600
 
@@ -296,6 +303,62 @@ char *XrdHttpProtocol::GetClientIPStr() {
   return strdup(buf);
 }
 
+namespace {
+
+// The receive and send timeout of the socket of a TLS link, in seconds
+constexpr int tlsSocketTimeout = 10;
+
+// OpenSSL reads from the socket until it has a whole TLS record, and each
+// read can wait for the receive timeout of the socket. A client which sends
+// a record slowly can thus keep one SSL_read() for a long time. The BIO read
+// runs in the thread of SSL_read(), thus a time limit for the thread bounds
+// all the reads of one SSL_read().
+thread_local std::optional<std::chrono::steady_clock::time_point> tlsReadDeadline;
+
+// Set the time limit of the TLS reads of this thread, for the life of the object
+class TlsReadDeadline {
+public:
+  explicit TlsReadDeadline(int waitms) {
+    tlsReadDeadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(waitms);
+  }
+  ~TlsReadDeadline() { tlsReadDeadline.reset(); }
+  TlsReadDeadline(const TlsReadDeadline &) = delete;
+  TlsReadDeadline &operator=(const TlsReadDeadline &) = delete;
+};
+
+// Wait until the socket has data, but not after the deadline. After a signal,
+// wait only for the time which is left. Return the result of poll().
+int PollForData(int fd, std::chrono::steady_clock::time_point deadline) {
+  using namespace std::chrono;
+  struct pollfd pfd = {fd, POLLIN | POLLRDNORM, 0};
+  int retc;
+  do {
+    const auto left = duration_cast<milliseconds>(deadline - steady_clock::now()).count();
+    if (left <= 0)
+      return 0;
+    retc = poll(&pfd, 1, static_cast<int>(std::min<long long>(left, INT_MAX)));
+  } while (retc < 0 && errno == EINTR);
+  return retc;
+}
+
+// Wait until the socket has data, but not after the time limit of the
+// thread. Also wait at most for the receive timeout of the socket, as a
+// recv() which blocks would: a client which stops in a record then keeps
+// this thread for that time, and not for all of the time limit. Return false
+// on a timeout or an error.
+bool WaitForTlsData(int fd) {
+  if (!tlsReadDeadline)
+    return true;
+
+  const auto stall = std::chrono::steady_clock::now() + std::chrono::seconds(tlsSocketTimeout);
+  const int retc = PollForData(fd, std::min(*tlsReadDeadline, stall));
+  if (retc == 0)
+    errno = ETIMEDOUT;
+  return retc > 0;
+}
+
+} // namespace
+
 // Various routines for handling XrdLink as BIO objects within OpenSSL.
 int BIO_XrdLink_write(BIO *bio, const char *data, int datal)
 {
@@ -324,6 +387,10 @@ static int BIO_XrdLink_read(BIO *bio, char *data, int datal)
 
   errno = 0;
   XrdLink *lp = static_cast<XrdLink *>(BIO_get_data(bio));
+  if (!WaitForTlsData(lp->FDnum())) {
+    BIO_clear_retry_flags(bio);
+    return -1;
+  }
   int ret = lp->Recv(data, datal);
   BIO_clear_retry_flags(bio);
   if (ret <= 0) {
@@ -395,7 +462,97 @@ BIO *XrdHttpProtocol::CreateBIO(XrdLink *lp)
 #undef  TRACELINK
 #define TRACELINK Link
 
+// An HTTP/1.1 client may send the next requests before it gets a response
+// (pipelining), thus they can already be in the buffer, or in the TLS layer.
+// The poller calls us only for new data on the socket, so Process() must run
+// them. ProcessRequest() returns:
+//
+//  0  call again when the bridge request ends, to do the next step,
+//  1  do not call again: the request ended, or it waits for data,
+// -1  close the connection.
+//
+// The request methods decide only about their own steps. Process() decides
+// for all of them about the next request, so no method can forget it. After a
+// final response with "Connection: Close", no next request runs.
+
 int XrdHttpProtocol::Process(XrdLink *lp) // We ignore the argument here
+{
+  if (closeAfterResponse && CurrentReq.request == XrdHttpReq::rtUnset)
+    return -1;
+
+  // The bridge calls us again only because Process() asked for it below, and
+  // its request ended. If the HTTP request did not end, it waits for data from
+  // the socket, as before. The poller does not see the data which the TLS
+  // layer has, thus read it now, as for an event of the socket.
+  if (std::exchange(pipelineRecall, false) && !lp &&
+      CurrentReq.request != XrdHttpReq::rtUnset) {
+    if (TLSPending() <= 0)
+      return 1;
+    lp = Link;
+  }
+
+  const bool login = !Bridge;
+  int rc = ProcessRequest(lp);
+
+  // The request ended: run the next ones at once
+  while (rc > 0 && !closeAfterResponse && InputPending()) {
+    // A header which is not complete waits for data. The rest of the header
+    // can be in the TLS layer, which the poller does not see: read it as for
+    // an event of the socket. No bridge request runs before the header is
+    // complete, and without a bridge request the bridge does not call us again.
+    if (CurrentReq.request != XrdHttpReq::rtUnset) {
+      if (CurrentReq.headerok || TLSPending() <= 0)
+        break;
+      rc = ProcessRequest(Link);
+      continue;
+    }
+
+    const int used = BuffUsed();
+    if (used > 0) {
+      rc = ProcessRequest(nullptr);
+      if (rc <= 0 || BuffUsed() != used)
+        continue; // the loop condition decides
+    }
+
+    // The buffer has no complete line. Read the data which the TLS layer
+    // already has: SSL_read() then does not wait, and the poller does not see
+    // this data. Else wait for data from the socket.
+    if (TLSPending() <= 0 || BuffFree() <= 0)
+      break;
+    if (getDataOneShot(BuffFree()) < 0)
+      return -1;
+  }
+
+  // The login, for the first request or for a pipelined one, gave the link
+  // to the bridge, and the bridge must now run the request. XrdLink calls the
+  // new protocol again only if it can keep this thread, which it cannot when
+  // most threads are busy. Then the request waits for more data from the
+  // socket. Thus call the bridge at once.
+  if (login && Bridge && rc == 0)
+    return Link->getProtocol()->Process(Link);
+
+  // The request waits for the bridge, and it can be the last step: then the
+  // next request must not wait for data from the socket. Ask the bridge to call
+  // us again, which the bridge does only if a bridge request runs. The body is
+  // no next request: bodyLeft counts the rest of a body of known size, and a
+  // chunked body takes all of the buffer until its last chunk. After an
+  // error, do not look at the buffer: it can be missing.
+  if (rc > 0 && Bridge && CurrentReq.request != XrdHttpReq::rtUnset) {
+    const long long unread = CurrentReq.chunkedBody() ? 0 : BuffUsed() - bodyLeft;
+
+    if (unread > 0 || TLSPending() > 0) {
+      pipelineRecall = true;
+      return 0;
+    }
+  }
+
+  if (closeAfterResponse && CurrentReq.request == XrdHttpReq::rtUnset)
+    return -1;
+
+  return rc;
+}
+
+int XrdHttpProtocol::ProcessRequest(XrdLink *lp)
 {
   int rc = 0;
 
@@ -447,7 +604,7 @@ int XrdHttpProtocol::Process(XrdLink *lp) // We ignore the argument here
 
       //SSL_set_fd(ssl, Link->FDnum());
       struct timeval tv;
-      tv.tv_sec = 10;
+      tv.tv_sec = tlsSocketTimeout;
       tv.tv_usec = 0;
       setsockopt(Link->FDnum(), SOL_SOCKET, SO_RCVTIMEO, (struct timeval *)&tv, sizeof(struct timeval));
       setsockopt(Link->FDnum(), SOL_SOCKET, SO_SNDTIMEO, (struct timeval *)&tv, sizeof(struct timeval));
@@ -480,6 +637,7 @@ int XrdHttpProtocol::Process(XrdLink *lp) // We ignore the argument here
           ssl = 0;
           return -1;
       }
+      XrdSecEntityXtra::SaveLoginIdentity(SecEntity);
 
       ssldone = true;
       if (TRACING(TRACE_AUTH)) {
@@ -496,7 +654,7 @@ int XrdHttpProtocol::Process(XrdLink *lp) // We ignore the argument here
 
       // This is an invocation that was triggered by a socket event
       // Read all the data that is available, throw it into the buffer
-      if ((rc = getDataOneShot(BuffAvailable())) < 0) {
+      if ((rc = getDataOneShot(BuffFree())) < 0) {
         // Error -> exit
         return -1;
       }
@@ -505,15 +663,21 @@ int XrdHttpProtocol::Process(XrdLink *lp) // We ignore the argument here
       if (BuffUsed() < ResumeBytes) return 1;
 
 
-    } else
+    } else if (CurrentReq.request != XrdHttpReq::rtUnset) {
+      // Advance the request, unless it ended and the buffer holds the next one
       CurrentReq.reqstate++;
+    }
   } else if (!DoneSetInfo && !CurrentReq.userAgent().empty()) { // DoingLogin is true, meaning the login finished.
     std::string mon_info = "monitor info " + CurrentReq.userAgent();
     DoneSetInfo = true;
+    // Without the request to set the user agent, the login ends here. Else
+    // the next call runs the first step of the request again.
     if (mon_info.size() >= 1024) {
       TRACEI(ALL, "User agent string too long");
+      DoingLogin = false;
     } else if (!Bridge) {
       TRACEI(ALL, "Internal logic error: Bridge is null after login");
+      DoingLogin = false;
     } else {
       TRACEI(DEBUG, "Setting " << mon_info);
       memset(&CurrentReq.xrdreq, 0, sizeof (ClientRequest));
@@ -536,6 +700,20 @@ int XrdHttpProtocol::Process(XrdLink *lp) // We ignore the argument here
 
   if (!CurrentReq.headerok) {
 
+    // Skip the rest of the body of the last request, which its method did not
+    // read. Close the connection rather than read a large body.
+    if (bodyLeft > 0) {
+      if (bodyLeft > myBuff->bsize) {
+        TRACEI(REQ, " The last request did not read " << bodyLeft << " bytes of its body.");
+        return -1;
+      }
+      const int n = std::min<long long>(bodyLeft, BuffUsed());
+      BuffConsume(n);
+      bodyLeft -= n;
+      if (bodyLeft > 0)
+        return 1; // wait for the rest of the body
+    }
+
     // Read as many lines as possible into the buffer. An empty line breaks
     while ((rc = BuffgetLine(tmpline)) > 0) {
       std::string traceLine = tmpline.c_str();
@@ -543,17 +721,55 @@ int XrdHttpProtocol::Process(XrdLink *lp) // We ignore the argument here
         traceLine = obfuscateAuth(traceLine);
       }
       TRACE(DEBUG, " rc:" << rc << " got hdr line: " << traceLine);
-      if ((rc == 2) && (tmpline.length() == 2) && (tmpline[0] == '\r') && (tmpline[1] == '\n')) {
+
+      // A NUL byte ends the copy of the line, thus check the length before
+      // the bytes. An index past the end makes XrdOucString call abort().
+      const bool emptyLine = rc == 2 && tmpline.length() == 2 &&
+                             tmpline[0] == '\r' && tmpline[1] == '\n';
+
+      // The parser keeps each header line, thus limit their total size. An
+      // empty line before the request line does not count.
+      if (CurrentReq.request != CurrentReq.rtUnset || !emptyLine) {
+        headerBytes += rc;
+        if (headerBytes > maxHeaderBytes) {
+          TRACEI(REQ, " The header of the request is larger than " << maxHeaderBytes << " bytes.");
+          SendSimpleResp(431, NULL, NULL, NULL, 0, false);
+          return -1;
+        }
+      }
+      if (emptyLine) {
         if (CurrentReq.request != CurrentReq.rtUnset) {
           CurrentReq.headerok = true;
           TRACE(DEBUG, " rc:" << rc << " detected header end.");
+          // A method can end before it reads all of the body, for example on
+          // an error or a redirect. Count the body, so that the next request
+          // does not start inside it. The size of a chunked body is unknown.
+          // After Expect: 100-continue, the count also shows if the method
+          // read the body without a 100 Continue.
+          bodyLeft = CurrentReq.chunkedBody() ? 0 : CurrentReq.length;
+          continueSent = false;
+          headerBytes = 0;
           break;
         }
+        // An empty line before the request line, for example after the body
+        // of the last request. RFC 9112 §2.2: a server SHOULD ignore it. Each
+        // line keeps the connection active, thus accept only a few.
+        if (++emptyLines > maxEmptyLines) {
+          TRACEI(REQ, " More than " << maxEmptyLines << " empty lines before a request line.");
+          return -1;
+        }
+        continue;
       }
 
 
       if (CurrentReq.request == CurrentReq.rtUnset) {
         TRACE(DEBUG, " Parsing first line: " << traceLine.c_str());
+        emptyLines = 0;
+
+        // A new request starts. The identity that a token mapped for an
+        // earlier request on the connection is not for this one.
+        XrdSecEntityXtra::ResetRequestIdentity(SecEntity);
+
         int result = CurrentReq.parseFirstLine((char *)tmpline.c_str(), tmpline.length());
         if (result < 0) {
           TRACE(DEBUG, " Parsing of first line failed with " << result);
@@ -583,10 +799,7 @@ int XrdHttpProtocol::Process(XrdLink *lp) // We ignore the argument here
         TRACEI(ALL, "Corrupted header detected, or line too long. Disconnecting client.");
         return -1;
       }
-        
-        
-      if (CurrentReq.reqstate > 0)
-        CurrentReq.reqstate--;
+
       // Waiting for more data
       return 1;
     }
@@ -699,79 +912,31 @@ int XrdHttpProtocol::Process(XrdLink *lp) // We ignore the argument here
           return -1;
         }
 
-        // Fill the Secentity from the fields in the URL:name, vo, host
-        char *nfo;
+        // Fill the Secentity from the fields in the URL. The token signs each
+        // of them, and a field which the URL does not have stays as it is.
+        auto setField = [this](const char *key, char *&field, bool secret = false) {
+          const char *nfo = CurrentReq.opaque->Get(key);
+          if (!nfo) return;
+          free(field);
+          field = strdup(decode_str(nfo).c_str());
+          TRACEI(REQ, " Setting " << key << ": " << (secret ? "(hidden)" : field));
+        };
 
-        nfo = CurrentReq.opaque->Get("xrdhttpvorg");
-        if (nfo) {
-          TRACEI(DEBUG, " Setting vorg: " << nfo);
-          SecEntity.vorg = strdup(nfo);
-          TRACEI(REQ, " Setting vorg: " << SecEntity.vorg);
-        }
+        setField("xrdhttpvorg", SecEntity.vorg);
+        setField("xrdhttpname", SecEntity.name);
+        setField("xrdhttphost", SecEntity.host);
+        setField("xrdhttpdn", SecEntity.moninfo);
+        setField("xrdhttprole", SecEntity.role);
+        setField("xrdhttpgrps", SecEntity.grps);
+        setField("xrdhttpendorsements", SecEntity.endorsements);
 
-        nfo = CurrentReq.opaque->Get("xrdhttpname");
-        if (nfo) {
-          TRACEI(DEBUG, " Setting name: " << nfo);
-          SecEntity.name = strdup(decode_str(nfo).c_str());
-          TRACEI(REQ, " Setting name: " << SecEntity.name);
-        }
-        
-        nfo = CurrentReq.opaque->Get("xrdhttphost");
-        if (nfo) {
-          TRACEI(DEBUG, " Setting host: " << nfo);
-          if (SecEntity.host) free(SecEntity.host);
-          SecEntity.host = strdup(decode_str(nfo).c_str());
-          TRACEI(REQ, " Setting host: " << SecEntity.host);
-        }
-        
-        nfo = CurrentReq.opaque->Get("xrdhttpdn");
-        if (nfo) {
-          TRACEI(DEBUG, " Setting dn: " << nfo);
-          SecEntity.moninfo = strdup(decode_str(nfo).c_str());
-          TRACEI(REQ, " Setting dn: " << SecEntity.moninfo);
+        // The length of the credentials is the length of their text, which
+        // the token signs, not a value of the URL
+        if (CurrentReq.opaque->Get("xrdhttpcreds")) {
+          setField("xrdhttpcreds", SecEntity.creds, true);
+          SecEntity.credslen = strlen(SecEntity.creds);
         }
 
-        nfo = CurrentReq.opaque->Get("xrdhttprole");
-        if (nfo) {
-          TRACEI(DEBUG, " Setting role: " << nfo);
-          SecEntity.role = strdup(decode_str(nfo).c_str());
-          TRACEI(REQ, " Setting role: " << SecEntity.role);
-        }
-
-        nfo = CurrentReq.opaque->Get("xrdhttpgrps");
-        if (nfo) {
-          TRACEI(DEBUG, " Setting grps: " << nfo);
-          SecEntity.grps = strdup(decode_str(nfo).c_str());
-          TRACEI(REQ, " Setting grps: " << SecEntity.grps);
-        }
-        
-        nfo = CurrentReq.opaque->Get("xrdhttpendorsements");
-        if (nfo) {
-          TRACEI(DEBUG, " Setting endorsements: " << nfo);
-          SecEntity.endorsements = strdup(decode_str(nfo).c_str());
-          TRACEI(REQ, " Setting endorsements: " << SecEntity.endorsements);
-        }
-        
-        nfo = CurrentReq.opaque->Get("xrdhttpcredslen");
-        if (nfo) {
-          TRACEI(DEBUG, " Setting credslen: " << nfo);
-          char *s1 = strdup(decode_str(nfo).c_str());
-          if (s1 && s1[0]) {
-            SecEntity.credslen = atoi(s1);
-            TRACEI(REQ, " Setting credslen: " << SecEntity.credslen);
-          }
-          if (s1) free(s1);
-        }
-        
-        if (SecEntity.credslen) {
-          nfo = CurrentReq.opaque->Get("xrdhttpcreds");
-          if (nfo) {
-            TRACEI(DEBUG, " Setting creds: " << nfo);
-            SecEntity.creds = strdup(decode_str(nfo).c_str());
-            TRACEI(REQ, " Setting creds: " << SecEntity.creds);
-          }
-        }
-        
         char hash[512];
 
         calcHashes(hash, CurrentReq.resource.c_str(), (kXR_int16) CurrentReq.request,
@@ -849,6 +1014,24 @@ void XrdHttpProtocol::Recycle(XrdLink *lp, int csec, const char *reason) {
   //
 
   Cleanup();
+
+  // XrdLink closes the socket after this. RFC 9112 section 9.6: a close with
+  // unread data makes the TCP stack send a reset, which drops the data that
+  // the server did not send yet. A reset which comes before the FIN also
+  // makes the client fail. This occurs when the server closes while the
+  // client sends more requests. Thus send the FIN first, after the response.
+  // Then read and discard the data which already arrived, so that the close
+  // can send all of the response. Do not wait for more data: that would hold
+  // this thread.
+  if (lp) {
+    const int fd = lp->FDnum();
+    char discard[16384];
+    if (fd >= 0)
+      shutdown(fd, SHUT_WR);
+    for (int i = 0; fd >= 0 && i < 64; i++)
+      if (recv(fd, discard, sizeof(discard), MSG_DONTWAIT) <= 0)
+        break;
+  }
 
 
   // Set fields to starting point (debugging mostly)
@@ -1200,93 +1383,26 @@ const char *XrdHttpProtocol::Configed()
 int XrdHttpProtocol::BuffgetLine(XrdOucString &dest) {
 
   dest = "";
-  char save;
 
-  // Easy case
-  if (myBuffEnd >= myBuffStart) {
-    int l = 0;
-    for (char *p = myBuffStart; p < myBuffEnd; p++) {
-      l++;
-      if (*p == '\n') {
-        save = *(p+1);
-        *(p+1) = '\0';
-        dest.assign(myBuffStart, 0, l-1);
-        *(p+1) = save;
+  // The data is contiguous, from myBuffStart to myBuffEnd
+  const char *nl = static_cast<const char *>(memchr(myBuffStart, '\n', BuffUsed()));
+  if (!nl) return 0;
 
-        //strncpy(dest, myBuffStart, l);
-        //dest[l] = '\0';
-        BuffConsume(l);
-
-        //if (dest[l-1] == '\n') dest[l - 1] = '\0';
-        return l;
-      }
-
-    }
-
-    return 0;
-  } else {
-    // More complex case... we have to do it in two segments
-
-    // Segment 1: myBuffStart->myBuff->buff+myBuff->bsize
-    int l = 0;
-    for (char *p = myBuffStart; p < myBuff->buff + myBuff->bsize; p++) {
-      l++;
-      if ((*p == '\n') || (*p == '\0')) {
-        save = *(p+1);
-        *(p+1) = '\0';
-        dest.assign(myBuffStart, 0, l-1);
-        *(p+1) = save;
-
-        //strncpy(dest, myBuffStart, l);
-
-        BuffConsume(l);
-
-        //if (dest[l-1] == '\n') dest[l - 1] = '\0';
-        return l;
-      }
-
-    }
-
-    // We did not find the \n, let's keep on searching in the 2nd segment
-    // Segment 2: myBuff->buff --> myBuffEnd
-    l = 0;
-    for (char *p = myBuff->buff; p < myBuffEnd; p++) {
-      l++;
-      if ((*p == '\n') || (*p == '\0')) {
-        save = *(p+1);
-        *(p+1) = '\0';
-        // Remember the 1st segment
-        int l1 = myBuff->buff + myBuff->bsize - myBuffStart;
-
-        dest.assign(myBuffStart, 0, l1-1);
-        //strncpy(dest, myBuffStart, l1);
-        BuffConsume(l1);
-
-        dest.insert(myBuffStart, l1, l-1);
-        //strncpy(dest + l1, myBuffStart, l);
-        //dest[l + l1] = '\0';
-        BuffConsume(l);
-
-        *(p+1) = save;
-
-        //if (dest[l + l1 - 1] == '\n') dest[l + l1 - 1] = '\0';
-        return l + l1;
-      }
-
-    }
-
-
-
-  }
-
-  return 0;
+  // Copy the line with its newline, up to a NUL byte if it has one. The buffer
+  // is not terminated, thus copy a known length.
+  const int l = nl - myBuffStart + 1;
+  const int n = strnlen(myBuffStart, l);
+  if (n > 0)
+    dest.insert(myBuffStart, 0, n);
+  BuffConsume(l);
+  return l;
 }
 
 /******************************************************************************/
 /*                        g e t D a t a O n e S h o t                         */
 /******************************************************************************/
   
-int XrdHttpProtocol::getDataOneShot(int blen, bool wait) {
+int XrdHttpProtocol::getDataOneShot(int blen, bool wait, int waitms) {
   int rlen, maxread;
 
   // Get up to blen bytes from the connection. Put them into mybuff.
@@ -1299,6 +1415,17 @@ int XrdHttpProtocol::getDataOneShot(int blen, bool wait) {
   // 0: everything read correctly
 
 
+
+  // Keep the data contiguous: when the free space after the data is small,
+  // move the data to the start of the buffer. A move of all reads would copy
+  // up to the full buffer for each read.
+  static constexpr int minRead = 64 * 1024;
+  if (myBuffStart != myBuff->buff && BuffAvailable() < std::min(blen, minRead)) {
+    const int used = BuffUsed();
+    memmove(myBuff->buff, myBuffStart, used);
+    myBuffStart = myBuff->buff;
+    myBuffEnd = myBuffStart + used;
+  }
 
   // Check for buffer overflow first
   maxread = std::min(blen, BuffAvailable());
@@ -1325,30 +1452,38 @@ int XrdHttpProtocol::getDataOneShot(int blen, bool wait) {
     TRACE(DEBUG, "getDataOneShot sslavail: " << sslavail);
     if (sslavail <= 0) return 0;
 
-    if (myBuffEnd - myBuff->buff >= myBuff->bsize) {
-      TRACE(DEBUG, "getDataOneShot Buffer panic");
-      myBuffEnd = myBuff->buff;
+    {
+      // Wait for the socket only up to waitms in total, also when the TLS
+      // layer reads a record in many parts
+      TlsReadDeadline deadline(waitms);
+      rlen = SSL_read(ssl, myBuffEnd, sslavail);
     }
-
-    rlen = SSL_read(ssl, myBuffEnd, sslavail);
     if (rlen <= 0) {
       Link->setEtext("link SSL read error");
       ERR_print_errors(sslbio_err);
+      // SSL_shutdown() must not run after a fatal error. It would read the
+      // rest of the record, and wait for the socket again.
+      const int err = SSL_get_error(ssl, rlen);
+      if (err == SSL_ERROR_SYSCALL || err == SSL_ERROR_SSL)
+        SSL_set_quiet_shutdown(ssl, 1);
       return -1;
     }
 
 
   } else {
 
-    if (myBuffEnd - myBuff->buff >= myBuff->bsize) {
-      TRACE(DEBUG, "getDataOneShot Buffer panic");
-      myBuffEnd = myBuff->buff;
+    // Wait for data, then read what has arrived. Recv() with a timeout fills
+    // all of maxread, and waits again for each part: a client which sends a
+    // little data at a time would keep this thread longer than waitms.
+    if (wait) {
+      const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(waitms);
+      const int retc = PollForData(Link->FDnum(), deadline);
+      if (retc <= 0) {
+        Link->setEtext(retc ? "link poll error" : "link timeout");
+        return -1;
+      }
     }
-
-    if (wait)
-      rlen = Link->Recv(myBuffEnd, maxread, readWait);
-    else
-      rlen = Link->Recv(myBuffEnd, maxread);
+    rlen = Link->Recv(myBuffEnd, maxread);
 
 
     if (rlen == 0) {
@@ -1369,15 +1504,44 @@ int XrdHttpProtocol::getDataOneShot(int blen, bool wait) {
   return 0;
 }
 
-/// How many bytes still fit into the buffer in a contiguous way
+/******************************************************************************/
+/*                       I n p u t P e n d i n g                              */
+/******************************************************************************/
+
+/// The number of bytes which the TLS layer decrypted, but did not give to us
+
+int XrdHttpProtocol::TLSPending() {
+  return (ishttps && ssldone && ssl) ? SSL_pending(ssl) : 0;
+}
+
+/// True if a request can wait in the buffer or in the TLS layer
+
+bool XrdHttpProtocol::InputPending() {
+  return BuffUsed() > 0 || TLSPending() > 0;
+}
+
+/// A chunked body ends only with its last chunk. After Expect: 100-continue,
+/// a client which got no 100 Continue can send the rest of the body or not.
+/// In these cases the parser cannot find the start of the next request. The
+/// parser also does not skip more than its buffer holds.
+
+bool XrdHttpProtocol::CannotSkipBody() {
+  if (!CurrentReq.headerok)
+    return false;
+
+  return CurrentReq.chunkedBody() ||
+         (CurrentReq.sendcontinue && !continueSent && bodyLeft > 0) ||
+         bodyLeft > myBuff->bsize;
+}
+
+/******************************************************************************/
+/*                          B u f f A v a i l a b l e                         */
+/******************************************************************************/
+
+/// How many bytes still fit into the buffer after the data
 
 int XrdHttpProtocol::BuffAvailable() {
-  int r;
-
-  if (myBuffEnd >= myBuffStart)
-    r = myBuff->buff + myBuff->bsize - myBuffEnd;
-  else
-    r = myBuffStart - myBuffEnd;
+  const int r = myBuff->buff + myBuff->bsize - myBuffEnd;
 
   if ((r < 0) || (r > myBuff->bsize)) {
     TRACE(REQ, "internal error, myBuffAvailable: " << r << " myBuff->bsize " << myBuff->bsize);
@@ -1394,13 +1558,7 @@ int XrdHttpProtocol::BuffAvailable() {
 /// How many bytes in the buffer
 
 int XrdHttpProtocol::BuffUsed() {
-  int r;
-
-  if (myBuffEnd >= myBuffStart)
-    r = myBuffEnd - myBuffStart;
-  else
-
-    r = myBuff->bsize - (myBuffStart - myBuffEnd);
+  const int r = myBuffEnd - myBuffStart;
 
   if ((r < 0) || (r > myBuff->bsize)) {
     TRACE(REQ, "internal error, myBuffUsed: " << r << " myBuff->bsize " << myBuff->bsize);
@@ -1426,6 +1584,11 @@ int XrdHttpProtocol::BuffFree() {
   
 void XrdHttpProtocol::BuffConsume(int blen) {
 
+  if (blen < 0) {
+    TRACE(REQ, "internal error, BuffConsume(" << blen << ") of a negative length");
+    abort();
+  }
+
   if (blen > myBuff->bsize) {
     TRACE(REQ, "internal error, BuffConsume(" << blen << ") smaller than buffsize");
     abort();
@@ -1438,11 +1601,9 @@ void XrdHttpProtocol::BuffConsume(int blen) {
 
   myBuffStart = myBuffStart + blen;
 
-  if (myBuffStart >= myBuff->buff + myBuff->bsize)
-    myBuffStart -= myBuff->bsize;
-
-  if (myBuffEnd >= myBuff->buff + myBuff->bsize)
-    myBuffEnd -= myBuff->bsize;
+  // The method of the request reads its body
+  if (CurrentReq.headerok && bodyLeft > 0)
+    bodyLeft -= std::min<long long>(blen, bodyLeft);
 
   if (BuffUsed() == 0)
     myBuffStart = myBuffEnd = myBuff->buff;
@@ -1453,8 +1614,10 @@ void XrdHttpProtocol::BuffConsume(int blen) {
 /******************************************************************************/
   
 /// Get a pointer, valid for up to blen bytes from the buffer. Returns the n
-/// of bytes that one is allowed to use in the *data block
-/// If wait = true then the call may wait for the data to come from the socket
+/// of bytes that one is allowed to use in the *data block. A body of a known
+/// size gives no more than the rest of the body, and 0 after its end.
+/// If wait = true then the call waits until it has blen bytes, the
+/// connection fails, or readWait passes, and returns what has arrived
 /// If wait = false then the call returns:
 ///   - what's in the buffer if there's anything in the buffer
 ///   - what can be read from the socket without waiting
@@ -1464,15 +1627,42 @@ int XrdHttpProtocol::BuffgetData(int blen, char **data, bool wait) {
   int rlen;
 
   TRACE(DEBUG, "BuffgetData: requested " << blen << " bytes");
- 
+
+  if (blen < 0)
+    return -1;
+
+  // A body of a known size ends at its length. Do not wait for more, and do
+  // not give the bytes of the next request on the connection.
+  if (CurrentReq.headerok && !CurrentReq.chunkedBody() && blen > bodyLeft) {
+    TRACE(REQ, "BuffgetData: " << blen << " bytes requested, " << bodyLeft << " left in the body");
+    blen = static_cast<int>(bodyLeft);
+  }
+
+  // Nothing to read, for example after the end of the body. A read of 0 bytes
+  // without wait fails, thus return before it.
+  if (blen == 0) {
+    *data = myBuffStart;
+    return 0;
+  }
 
   if (wait) {
-    // If there's not enough data in the buffer then wait on the socket until it comes
-    if  (blen > BuffUsed()) {
+    // If there's not enough data in the buffer then wait on the socket until it
+    // comes. A read returns what has arrived, and over TLS at most one record,
+    // thus read again, but not longer than readWait in total: a client which
+    // sends a little data at a time must not keep the thread.
+    using namespace std::chrono;
+    const auto deadline = steady_clock::now() + milliseconds(readWait);
+    while (blen > BuffUsed()) {
+      const auto left = duration_cast<milliseconds>(deadline - steady_clock::now()).count();
+      if (left <= 0) {
+        TRACE(REQ, "BuffgetData: timeout with " << blen - BuffUsed() << " bytes to read");
+        break;
+      }
       TRACE(REQ, "BuffgetData: need to read " << blen - BuffUsed() << " bytes");
-      if ( getDataOneShot(blen - BuffUsed(), true) )
-        // The wanted data could not be read. Either timeout of connection closed
-        return 0;
+      if ( getDataOneShot(blen - BuffUsed(), true, static_cast<int>(left)) )
+        // The wanted data could not be read. Either timeout or connection
+        // closed: give what has arrived
+        break;
     }
   } else {
     // Get a peek at the socket, without waiting, if we have no data in the buffer
@@ -1485,11 +1675,7 @@ int XrdHttpProtocol::BuffgetData(int blen, char **data, bool wait) {
 
   // And now make available the data taken from the buffer. Note that the buffer
   // may be empty...
-  if (myBuffStart <= myBuffEnd) {
-    rlen = std::min( (long) blen, (long)(myBuffEnd - myBuffStart) );
-
-  } else
-    rlen = std::min( (long) blen, (long)(myBuff->buff + myBuff->bsize - myBuffStart) );
+  rlen = std::min(blen, BuffUsed());
 
   *data = myBuffStart;
   BuffConsume(rlen);
@@ -1545,10 +1731,28 @@ int XrdHttpProtocol::StartSimpleResp(int code, const char *desc,
   }
   ss << crlf;
 
+  // RFC 9110 section 10.1.1: a server which sends a final response before
+  // it reads all of the body tells if the connection closes. It must close,
+  // if it cannot skip the rest of the body.
+  if (code >= 200 && CannotSkipBody())
+    keepalive = false;
+
+  // After 100 Continue, the client sends the body, thus the parser can skip
+  // what the method does not read
+  if (code == 100 && CurrentReq.headerok)
+    continueSent = true;
+
+  // A keepalive 100 carries no Connection header. Close there makes
+  // the client drop the socket after the final response.
   if (keepalive && (code != 100))
     ss << "Connection: Keep-Alive" << crlf;
-  else
+  else if (!keepalive)
     ss << "Connection: Close" << crlf;
+
+  // The final response tells the client that the connection closes, thus the
+  // server must close it, also if the request method does not
+  if (!keepalive && code >= 200)
+    closeAfterResponse = true;
 
   ss << "Server: XRootD" << crlf;
 
@@ -1942,6 +2146,7 @@ void XrdHttpProtocol::Cleanup() {
   if (SecEntity.name) free(SecEntity.name);
   if (SecEntity.host) free(SecEntity.host);
   if (SecEntity.moninfo) free(SecEntity.moninfo);
+  if (SecEntity.creds) free(SecEntity.creds);
 
   SecEntity.Reset();
 
@@ -1968,9 +2173,15 @@ void XrdHttpProtocol::Reset() {
 
   DoingLogin = false;
   DoneSetInfo = false;
+  pipelineRecall = false;
+  closeAfterResponse = false;
+  continueSent = false;
+  emptyLines = 0;
+  headerBytes = 0;
 
   ResumeBytes = 0;
   Resume = 0;
+  bodyLeft = 0;
 
   //
   //  numReads = 0;

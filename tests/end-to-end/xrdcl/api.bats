@@ -55,6 +55,19 @@ skip_unsupported() {
     run -0 cmp "$SERVER_DATA$FILE" copy.dat
 }
 
+# The read asks for 2 pages, but the file has 20 bytes, thus 1 page of data
+@test "File::PgRead past the end of the file returns one checksum per page read" {
+    run -0 xrdcl-api pgread "$SERVER_URL/$FILE" 15 8192
+    assert_output 'fghij'
+}
+
+# The file has 20 bytes, thus the read starts at the end of the file, at an
+# offset which is not on a page boundary. The response has no data.
+@test "File::PgRead at the end of the file at an unaligned offset returns no data" {
+    run -0 xrdcl-api pgread "$SERVER_URL/$FILE" 20 4
+    assert_output ''
+}
+
 @test "File::VectorRead returns the data of each chunk" {
     run -0 xrdcl-api readv "$SERVER_URL/$FILE" 0:2 10:3
     assert_output '01abc'
@@ -68,6 +81,13 @@ skip_unsupported() {
 @test "File::Stat with force reports the size of the file" {
     run -0 xrdcl-api stat "$SERVER_URL/$FILE" force
     assert_output '20'
+}
+
+# The file system of the server does not support the query. Its error shows
+# that the server sent the query of the open file to the file system.
+@test "File::Visa of an open file gets the answer of the file system" {
+    run -3 xrdcl-api visa "$SERVER_URL/$FILE"
+    assert_output --partial 'fctl operation not supported'
 }
 
 @test "File::Write replaces the data at an offset" {
@@ -232,4 +252,33 @@ skip_unsupported() {
     XRD_SUBSTREAMSPERCHANNEL=16 XRD_DATASERVERTTL=1 XRD_CONNECTIONRETRY=0 \
         run -0 xrdcl-api open-users "localhost:$SERVER_PORT" /missing 20 4
     assert_equal "$(grep -c '^3011$' <<< "$output")" 20
+}
+
+@test "File::Close in an exit handler which runs before the one of the client closes the file" {
+    # the program registers its handler after the start of the client
+    # threads, thus its handler runs first
+    run -0 xrdcl-api close-at-exit "$SERVER_URL/$FILE" late
+    assert_output 'closed'
+}
+
+@test "File::Close in an exit handler which runs after the one of the client fails at once" {
+    # the program registers its handler before the start of the client
+    # threads, thus its handler runs after their stop, and no response comes
+    run -1 xrdcl-api close-at-exit "$SERVER_URL/$FILE"
+    assert_output --partial 'the client threads stopped at exit'
+}
+
+@test "a pipeline in an exit handler which runs after the one of the client fails at once" {
+    # the operation fails at once, but no worker runs the job which would
+    # report its error after the stop of the client threads
+    run -1 xrdcl-api close-at-exit "$SERVER_URL/$FILE" pipeline
+    assert_output --partial 'the client threads stopped at exit'
+}
+
+@test "File::Close of a local file in an exit handler which runs after the one of the client fails at once" {
+    # a job of the job manager gives the response of a local request, and
+    # the job manager stopped
+    echo content > "$BATS_TEST_TMPDIR/local"
+    run -1 xrdcl-api close-at-exit "file://$BATS_TEST_TMPDIR/local"
+    assert_output --partial 'the client threads stopped at exit'
 }

@@ -162,11 +162,13 @@ int XrdHttpReq::parseLine(char *line, int len) {
 
     // Screen out the needed header lines
     if (!strcasecmp(key, "connection")) {
-
-      if (!strcasecmp(val, "Keep-Alive\r\n")) {
-        keepalive = true;
-      } else if (!strcasecmp(val, "close\r\n")) {
+      // RFC 9112 section 9.6: close wins over keep-alive, also when they are
+      // in different header lines
+      if (XrdHttpHeaderUtils::hasToken(ss, "close")) {
+        connectionClose = true;
         keepalive = false;
+      } else if (!connectionClose && XrdHttpHeaderUtils::hasToken(ss, "keep-alive")) {
+        keepalive = true;
       }
 
     } else if (!strcasecmp(key, "host")) {
@@ -187,7 +189,7 @@ int XrdHttpReq::parseLine(char *line, int len) {
         request = rtMalformed;
         return -6;
       }
-      if (m_transfer_encoding_chunked) {
+      if (m_chunked_body) {
         // A request that already declared Transfer-Encoding: chunked and
         // now also sends Content-Length is the classic smuggling vector
         // (the frontend and backend may disagree on which header wins).
@@ -244,6 +246,7 @@ int XrdHttpReq::parseLine(char *line, int len) {
         return -8;
       }
       m_transfer_encoding_chunked = true;
+      m_chunked_body = true;
     } else if (!strcasecmp(key, "x-transfer-status") && strstr(val, "true")) {
       m_transfer_encoding_chunked = true;
       m_status_trailer = true;
@@ -519,10 +522,7 @@ bool XrdHttpReq::Data(XrdXrootd::Bridge::Context &info, //!< the result context
   this->iovL = iovL_;
   this->final = final_;
 
-  if (PostProcessHTTPReq(final_)) reset();
-
-  return true;
-
+  return BridgeResult(PostProcessHTTPReq(final_));
 };
 
 int XrdHttpReq::File(XrdXrootd::Bridge::Context &info, //!< the result context
@@ -557,13 +557,7 @@ bool XrdHttpReq::Done(XrdXrootd::Bridge::Context & info) {
 
   this->iovN = 0;
 
-  int r = PostProcessHTTPReq(true);
-  // Beware, we don't have to reset() if the result is 0
-  if (r) reset();
-  if (r < 0) return false;
-
-
-  return true;
+  return BridgeResult(PostProcessHTTPReq(true));
 };
 
 bool XrdHttpReq::Error(XrdXrootd::Bridge::Context &info, //!< the result context
@@ -582,18 +576,9 @@ bool XrdHttpReq::Error(XrdXrootd::Bridge::Context &info, //!< the result context
     free(s);
   }
 
-  auto rc = PostProcessHTTPReq();
-  if (rc) {
-    reset();
-  }
-
-  // If we are servicing a GET on a directory, it'll generate an error for the default
-  // OSS (we don't assume this is always true).  Catch and suppress the error so we can instead
-  // generate a directory listing (if configured).
-  if ((request == rtGET) && (xrdreq.header.requestid == ntohs(kXR_open)) && (xrderrcode == kXR_isDirectory))
-    return true;
-
-  return rc == 0;
+  // For a GET of a directory, the default OSS gives an error. Then the
+  // result is 0, and the request continues with a listing (if configured).
+  return BridgeResult(PostProcessHTTPReq());
 };
 
 bool XrdHttpReq::Redir(XrdXrootd::Bridge::Context &info, //!< the result context
@@ -618,7 +603,7 @@ bool XrdHttpReq::Redir(XrdXrootd::Bridge::Context &info, //!< the result context
 
   if (invalid_host) {
     prot->SendSimpleResp(502, nullptr, nullptr, "Invalid redirect host", 0, false);
-    return keepalive;
+    return BridgeResult(-1);
   }
 
   // port < 0 means XRootD URL-form redirect: hname is a full scheme://… URL
@@ -706,9 +691,7 @@ bool XrdHttpReq::Redir(XrdXrootd::Bridge::Context &info, //!< the result context
   else
     prot->SendSimpleResp(302, NULL, (char *) redirdest.c_str(), 0, 0, keepalive);
 
-  bool ret_keepalive = keepalive; // reset() clears keepalive
-  reset();
-  return ret_keepalive;
+  return BridgeResult(keepalive ? 1 : -1);
 };
 
 
@@ -780,13 +763,7 @@ void XrdHttpReq::appendOpaque(XrdOucString &s, XrdSecEntity *secent, char *hash,
         s += encode_str(secent->endorsements).c_str();
       }
 
-      if (secent->credslen) {
-        s += "&xrdhttpcredslen=";
-        char buf[16];
-        sprintf(buf, "%d", secent->credslen);
-        s += encode_str(buf).c_str();
-      }
-
+      // The target takes the length of the credentials from their text
       if (secent->credslen) {
         if (secent->creds) {
           s += "&xrdhttpcreds=";
@@ -996,6 +973,7 @@ int XrdHttpReq::ProcessHTTPReq() {
     case XrdHttpReq::rtUnset:
       return -1;
     case XrdHttpReq::rtUnknown:
+      return NotImplemented();
     case XrdHttpReq::rtMalformed: {
       generateWebdavErrMsg();
       prot->SendSimpleResp(400, NULL, NULL, httpErrorBody.c_str(), httpErrorBody.length(), false);
@@ -1352,7 +1330,9 @@ int XrdHttpReq::ProcessHTTPReq() {
 
       } else {
 
-        if (m_transfer_encoding_chunked) {
+        // X-Transfer-Status also sets m_transfer_encoding_chunked, but it asks
+        // only for a chunked response
+        if (m_chunked_body) {
           if (m_current_chunk_size == m_current_chunk_offset) {
             // Chunk has been consumed; we now must process the CRLF.
             // Note that we don't support trailer headers.
@@ -1367,6 +1347,7 @@ int XrdHttpReq::ProcessHTTPReq() {
               // set the bytes written and length appropriately; on next callback,
               // we will hit the close() block below.
               m_transfer_encoding_chunked = false;
+              m_chunked_body = false;
               length = writtenbytes;
               return ProcessHTTPReq();
             }
@@ -1574,11 +1555,7 @@ int XrdHttpReq::ProcessHTTPReq() {
 
     }
     case XrdHttpReq::rtPATCH:
-    {
-      prot->SendSimpleResp(501, NULL, NULL, (char *) "Request not supported yet.", 0, false);
-
-      return -1;
-    }
+      return NotImplemented();
     case XrdHttpReq::rtPROPFIND:
     {
 
@@ -1592,7 +1569,13 @@ int XrdHttpReq::ProcessHTTPReq() {
           if (length > 0) {
             TRACE(REQ, "Reading request body " << length << " bytes.");
             char *p = 0;
-            // We have to specifically read all the request body
+            // We have to specifically read all the request body, and it must
+            // fit into the buffer
+
+            if (length > prot->myBuff->bsize) {
+              prot->SendSimpleResp(413, NULL, NULL, (char *) "The PROPFIND request body is too large.", 0, false);
+              return -1;
+            }
 
             if (prot->BuffgetData(length, &p, true) < length) {
               prot->SendSimpleResp(501, NULL, NULL, (char *) "Error in getting the PROPFIND request body.", 0, false);
@@ -1730,11 +1713,7 @@ int XrdHttpReq::ProcessHTTPReq() {
       return 1;
     }
     default:
-    {
-      prot->SendSimpleResp(501, NULL, NULL, (char *) "Request not supported.", 0, false);
-      return -1;
-    }
-
+      return NotImplemented();
   }
 
   return 1;
@@ -2088,6 +2067,23 @@ void XrdHttpReq::setTransferStatusHeader(std::string &header) {
   }
 }
 
+int XrdHttpReq::NotImplemented() {
+  // The response has Close if the parser cannot skip the body, and then
+  // Process() closes the connection
+  prot->SendSimpleResp(501, NULL, NULL, (char *) "Request not supported.", 0, keepalive);
+  const bool persist = keepalive;
+  reset();
+  return persist ? 1 : -1;
+}
+
+bool XrdHttpReq::BridgeResult(int rc) {
+  if (rc == 0)
+    return true; // the request continues
+
+  reset();
+  return rc > 0 && !prot->closeAfterResponse;
+}
+
 // This is invoked by the callbacks, after something has happened in the bridge
 
 int XrdHttpReq::PostProcessHTTPReq(bool final_) {
@@ -2344,7 +2340,7 @@ int XrdHttpReq::PostProcessHTTPReq(bool final_) {
         // However, we decide to send a response anyway before we close the connection
         // We are not sure if sending a final response before reading the entire request
         if (xrdresp == kXR_error) {
-          prot->SendSimpleResp(httpStatusCode, NULL, NULL, httpErrorBody.c_str(), httpErrorBody.length(), keepalive);
+          prot->SendSimpleResp(httpStatusCode, NULL, NULL, httpErrorBody.c_str(), httpErrorBody.length(), false);
           return -1;
         }
 
@@ -2356,7 +2352,7 @@ int XrdHttpReq::PostProcessHTTPReq(bool final_) {
           writtenbytes += l;
 
           // Update the chunk offset
-          if (m_transfer_encoding_chunked) {
+          if (m_chunked_body) {
             m_current_chunk_offset += l;
           }
 
@@ -2371,7 +2367,7 @@ int XrdHttpReq::PostProcessHTTPReq(bool final_) {
             prot->SendSimpleResp(201, NULL, NULL, (char *)":-)", 0, keepalive);
             return keepalive ? 1 : -1;
           } else {
-            prot->SendSimpleResp(httpStatusCode, NULL, NULL, httpErrorBody.c_str(), httpErrorBody.length(), keepalive);
+            prot->SendSimpleResp(httpStatusCode, NULL, NULL, httpErrorBody.c_str(), httpErrorBody.length(), false);
             return -1;
           }
         }
@@ -2763,6 +2759,10 @@ void XrdHttpReq::reset() {
 
   TRACE(REQ, " XrdHttpReq request ended.");
 
+  // A PUT which ends before its last write leaves the wait for its data.
+  // The next request must not wait for these bytes.
+  if (prot) prot->ResumeBytes = 0;
+
   //if (xmlbody) xmlFreeDoc(xmlbody);
   readRangeHandler.reset();
   readClosing = false;
@@ -2804,6 +2804,7 @@ void XrdHttpReq::reset() {
 
   headerok = false;
   keepalive = true;
+  connectionClose = false;
   length = 0;
   length_seen = false;
   filesize = 0;
@@ -2811,6 +2812,7 @@ void XrdHttpReq::reset() {
   sendcontinue = false;
 
   m_transfer_encoding_chunked = false;
+  m_chunked_body = false;
   m_current_chunk_size = -1;
   m_current_chunk_offset = 0;
 

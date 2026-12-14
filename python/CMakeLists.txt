@@ -232,8 +232,8 @@ list(APPEND ENVIRON "XROOTD=$<TARGET_FILE:xrootd>")
 list(APPEND ENVIRON "XRDFS=$<TARGET_FILE:xrdfs>")
 list(APPEND ENVIRON "PYTHONDONTWRITEBYTECODE=1")
 
-set(PYXROOTD_TESTS copy file filesystem filesystem_helpers glob stream threads
-                  url version_policy)
+set(PYXROOTD_TESTS copy exit file filesystem filesystem_helpers glob stream
+                  threads url version_policy)
 
 if(Python_VERSION VERSION_GREATER_EQUAL 3.11)
   list(APPEND PYXROOTD_TESTS aio aio_helpers asyncstream)
@@ -248,12 +248,14 @@ execute_process(COMMAND ${Python_EXECUTABLE} -c "import fsspec"
 if(Python_VERSION VERSION_GREATER_EQUAL 3.11 AND PYXROOTD_FSSPEC_STATUS EQUAL 0)
   list(APPEND PYXROOTD_TESTS fsspec fsspec_contracts)
 else()
-  message(STATUS "fsspec tests require Python >= 3.11 and fsspec; skipping PyXRootD::fsspec")
+  message(STATUS "fsspec tests require Python >= 3.11 and fsspec; skipping python.fsspec")
 endif()
 
+# CMake gives the launcher (CMAKE_TEST_LAUNCHER) only to the tests of the
+# programs of the project, thus add it to the command of the interpreter.
 foreach(test IN LISTS PYXROOTD_TESTS)
   add_test(NAME python.${test}
-    COMMAND ${Python_EXECUTABLE} -m pytest -p no:cacheprovider
+    COMMAND ${CMAKE_TEST_LAUNCHER} ${Python_EXECUTABLE} -m pytest -p no:cacheprovider
             ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_${test}.py)
   set_tests_properties(python.${test} PROPERTIES ENVIRONMENT "${ENVIRON}")
 endforeach()

@@ -75,7 +75,6 @@ Multi-Arch: foreign
 Depends:
  xrootd-plugins (= ${binary:Version}),
  xrootd-server-plugins (= ${binary:Version}),
- expect,
  logrotate,
  adduser,
  ${perl:Depends},

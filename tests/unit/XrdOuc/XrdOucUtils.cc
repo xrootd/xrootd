@@ -7,6 +7,7 @@
 #include "XrdOuc/XrdOucPrivateUtils.hh"
 
 #include <array>
+#include <cstring>
 #include <map>
 #include <string>
 #include <stdexcept>
@@ -457,4 +458,149 @@ TEST(UtilsTest, SplitHostCgiSplitsAtTheFirstQuestionMark) {
     ASSERT_EQ(t.expectedHost, host) << t.input;
     ASSERT_EQ(t.expectedCgi,  cgi)  << t.input;
   }
+}
+
+// The path checks of a native request, which the HTTP third-party-copy
+// handler also applies before it opens a local file
+
+TEST(UtilsTest, RpCheckSplitsAtTheFirstQuestionMark)
+{
+  char path[] = "/data/file?a=1?b=2";
+  char *opaque;
+  EXPECT_FALSE(XrdOucUtils::rpCheck(path, &opaque));
+  EXPECT_STREQ(path, "/data/file");
+  EXPECT_STREQ(opaque, "a=1?b=2");
+}
+
+TEST(UtilsTest, RpCheckGivesNoOpaquePartForAnEmptyOne)
+{
+  char path[] = "/data/file?";
+  char *opaque;
+  EXPECT_FALSE(XrdOucUtils::rpCheck(path, &opaque));
+  EXPECT_EQ(opaque, nullptr);
+}
+
+TEST(UtilsTest, RpCheckFindsADotDotComponent)
+{
+  char inside[] = "/data/dir/../file", last[] = "/data/..";
+  char *opaque;
+  EXPECT_TRUE(XrdOucUtils::rpCheck(inside, &opaque));
+  EXPECT_TRUE(XrdOucUtils::rpCheck(last, &opaque));
+}
+
+TEST(UtilsTest, RpCheckAcceptsANameThatStartsWithDotDot)
+{
+  char path[] = "/data/..file";
+  char *opaque;
+  EXPECT_FALSE(XrdOucUtils::rpCheck(path, &opaque));
+}
+
+TEST(UtilsTest, SquashRemovesDuplicateSlashesAndDotComponents)
+{
+  char path[] = "/./data//./private///file";
+  EXPECT_EQ(XrdOucUtils::Squash(path), strlen("/data/private/file"));
+  EXPECT_STREQ(path, "/data/private/file");
+}
+
+TEST(UtilsTest, SquashKeepsAPathThatIsNotAbsolute)
+{
+  char path[] = "data//file";
+  EXPECT_EQ(XrdOucUtils::Squash(path), strlen("data//file"));
+  EXPECT_STREQ(path, "data//file");
+}
+
+// The exports "/data" and "/store/user", with the prefix rule of
+// XrdXrootdXPath::Validate. The check records the path and the length that
+// it gets, and returns 1 for an exported path.
+struct Exports {
+  std::string checked;
+  int Validate(const char *path, int plen)
+  {
+    checked.assign(path, plen);
+    for (const char *e : {"/data", "/store/user"})
+      if (plen >= int(strlen(e)) && !strncmp(path, e, strlen(e))) return 1;
+    return 0;
+  }
+};
+
+// The normalized path, or "refused"
+static std::string Checked(std::string path)
+{
+  Exports exports;
+  auto validate = [&exports](const char *p, int l) { return exports.Validate(p, l); };
+  return XrdOucUtils::CheckExportPath(path, validate) ? path : "refused";
+}
+
+TEST(UtilsTest, CheckExportPathKeepsAPathInsideAnExport)
+{
+  EXPECT_EQ(Checked("/store/user/file"), "/store/user/file");
+}
+
+TEST(UtilsTest, CheckExportPathKeepsTheSlashAtTheEnd)
+{
+  EXPECT_EQ(Checked("/data/dir/"), "/data/dir/");
+}
+
+TEST(UtilsTest, CheckExportPathRemovesDuplicateSlashesAndDotComponents)
+{
+  EXPECT_EQ(Checked("/./data//./private/file"), "/data/private/file");
+}
+
+TEST(UtilsTest, CheckExportPathRemovesTheOpaquePart)
+{
+  EXPECT_EQ(Checked("/data/file?a=1&b=2"), "/data/file");
+}
+
+TEST(UtilsTest, CheckExportPathIgnoresDotDotInTheOpaquePart)
+{
+  EXPECT_EQ(Checked("/data?/../etc"), "/data");
+}
+
+// A path with duplicate slashes must not escape the prefix rule
+TEST(UtilsTest, CheckExportPathChecksTheNormalizedPath)
+{
+  Exports exports;
+  std::string path = "//etc/./passwd?a=1";
+  auto validate = [&exports](const char *p, int l) { return exports.Validate(p, l); };
+  EXPECT_EQ(XrdOucUtils::CheckExportPath(path, validate), 0);
+  EXPECT_EQ(exports.checked, "/etc/passwd");
+}
+
+TEST(UtilsTest, CheckExportPathReturnsTheResultOfTheCheck)
+{
+  std::string path = "/data/file";
+  EXPECT_EQ(XrdOucUtils::CheckExportPath(path, [](const char *, int) { return 5; }), 5);
+}
+
+TEST(UtilsTest, CheckExportPathRefusesAPathOutsideTheExports)
+{
+  EXPECT_EQ(Checked("/etc/passwd"), "refused");
+}
+
+TEST(UtilsTest, CheckExportPathRefusesADotDotComponent)
+{
+  EXPECT_EQ(Checked("/data/../etc/passwd"), "refused");
+  EXPECT_EQ(Checked("/data/dir/../file"), "refused");
+}
+
+// A decoded "%3F" in an HTTP request path is a '?'; it must not hide a ".."
+TEST(UtilsTest, CheckExportPathRefusesADotDotComponentBeforeTheOpaquePart)
+{
+  EXPECT_EQ(Checked("/data/..?"), "refused");
+}
+
+// The export check does not run for a path that the path checks refuse
+TEST(UtilsTest, CheckExportPathRefusesADotDotComponentInsideAnExport)
+{
+  bool called = false;
+  std::string path = "/data/dir/../file";
+  auto validate = [&called](const char *, int) { called = true; return 1; };
+  EXPECT_EQ(XrdOucUtils::CheckExportPath(path, validate), 0);
+  EXPECT_FALSE(called);
+}
+
+TEST(UtilsTest, CheckExportPathRefusesAPathThatIsNotAbsolute)
+{
+  EXPECT_EQ(Checked("data/file"), "refused");
+  EXPECT_EQ(Checked(""), "refused");
 }

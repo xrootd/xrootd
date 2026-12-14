@@ -33,6 +33,7 @@
 /* (OpenSSL, Botan, ...)                                                      */
 /*                                                                            */
 /* ************************************************************************** */
+#include <cctype>
 #include <cstring>
 #include <dlfcn.h>
 
@@ -442,6 +443,21 @@ XrdCryptoFactory *XrdCryptoFactory::GetCryptoFactory(const char *factoryid)
       PRINT("crypto factory ID (\"\") undefined");
       return 0;
    }
+   //
+   // The id comes from the peer in a handshake. It must fit into the name
+   // of an entry, and it must not make a path in the name of the library.
+   size_t idlen = strnlen(factoryid, MAXFACTORYNAMELEN);
+   if (idlen >= MAXFACTORYNAMELEN) {
+      PRINT("crypto factory ID too long (max " << MAXFACTORYNAMELEN - 1
+            << " characters)");
+      return 0;
+   }
+   for (size_t k = 0; k < idlen; k++) {
+      if (!isalnum(static_cast<unsigned char>(factoryid[k]))) {
+         PRINT("crypto factory ID with an invalid character");
+         return 0;
+      }
+   }
 
    // 
    // Check if already loaded
@@ -487,7 +503,7 @@ XrdCryptoFactory *XrdCryptoFactory::GetCryptoFactory(const char *factoryid)
 
    //
    // Try loading: name of routine to load
-   sprintf(factobjname, "XrdCrypto%sFactoryObject", factoryid);
+   snprintf(factobjname, sizeof(factobjname), "XrdCrypto%sFactoryObject", factoryid);
    
    // Create or attach to the plug-in instance
    XrdOucPinLoader *plug = plugins.Find(factoryid);

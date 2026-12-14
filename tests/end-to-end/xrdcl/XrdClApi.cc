@@ -168,18 +168,47 @@ int Read( const std::vector<std::string> &args )
   return 0;
 }
 
-// pgread <url> <offset> <size>: File::PgRead, prints the data
+// Fail when the checksums are not one CRC32C per page of the data read
+void CheckPageCksums( uint64_t offset, const char *data, uint32_t length,
+                      const std::vector<uint32_t> &cksums )
+{
+  std::vector<uint32_t> expected;
+  while( length > 0 )
+  {
+    uint32_t pgsize = XrdSys::PageSize - offset % XrdSys::PageSize;
+    if( pgsize > length ) pgsize = length;
+    expected.push_back( XrdOucCRC::Calc32C( data, pgsize ) );
+    data   += pgsize;
+    offset += pgsize;
+    length -= pgsize;
+  }
+
+  if( cksums.size() != expected.size() )
+    throw Failure{ ExitError, "pgread: " + std::to_string( cksums.size() ) +
+                   " checksums for " + std::to_string( expected.size() ) +
+                   " pages" };
+
+  for( size_t i = 0; i < expected.size(); ++i )
+    if( cksums[i] != expected[i] )
+      throw Failure{ ExitError, "pgread: bad checksum of page " +
+                     std::to_string( i ) };
+}
+
+// pgread <url> <offset> <size>: File::PgRead, checks the checksums of the
+// pages and prints the data
 int PgRead( const std::vector<std::string> &args )
 {
   if( args.size() != 3 ) Usage( "pgread <url> <offset> <size>" );
 
   OpenFile f( args[0], OpenFlags::Read );
+  uint64_t offset = ToNumber( args[1] );
   std::vector<char> buffer( ToNumber( args[2] ) );
   std::vector<uint32_t> cksums;
   uint32_t bytesRead = 0;
 
-  Check( f.file.PgRead( ToNumber( args[1] ), buffer.size(), buffer.data(),
-                        cksums, bytesRead ), "pgread" );
+  Check( f.file.PgRead( offset, buffer.size(), buffer.data(), cksums,
+                        bytesRead ), "pgread" );
+  CheckPageCksums( offset, buffer.data(), bytesRead, cksums );
   Print( buffer.data(), bytesRead );
   f.Close();
   return 0;
@@ -220,6 +249,19 @@ int ReadV( const std::vector<std::string> &args )
   return 0;
 }
 
+// open <url> [refresh]: File::Open for reading, with OpenFlags::Refresh when
+// given, then File::Close
+int Open( const std::vector<std::string> &args )
+{
+  if( args.empty() || args.size() > 2 || ( args.size() == 2 && args[1] != "refresh" ) )
+    Usage( "open <url> [refresh]" );
+
+  OpenFile f( args[0], args.size() == 2 ? OpenFlags::Read | OpenFlags::Refresh
+                                        : OpenFlags::Read );
+  f.Close();
+  return 0;
+}
+
 // stat <url> [force]: File::Stat, prints the size
 int Stat( const std::vector<std::string> &args )
 {
@@ -232,6 +274,21 @@ int Stat( const std::vector<std::string> &args )
   Check( f.file.Stat( args.size() == 2, info ), "stat" );
   std::unique_ptr<StatInfo> owner( info );
   std::cout << info->GetSize() << '\n';
+  f.Close();
+  return 0;
+}
+
+// visa <url>: File::Visa, a query of the open file, prints the response
+int Visa( const std::vector<std::string> &args )
+{
+  if( args.size() != 1 ) Usage( "visa <url>" );
+
+  OpenFile f( args[0], OpenFlags::Read );
+  Buffer *visa = nullptr;
+
+  Check( f.file.Visa( visa ), "visa" );
+  std::unique_ptr<Buffer> owner( visa );
+  Print( visa->GetBuffer(), visa->GetSize() );
   f.Close();
   return 0;
 }
@@ -1258,12 +1315,64 @@ int PollerTransfer( const std::vector<std::string> &args )
   return 0;
 }
 
+//------------------------------------------------------------------------------
+// Exit
+//------------------------------------------------------------------------------
+
+// close-at-exit <url> [late|pipeline]: open the file, and close it in an exit
+// handler of the program. The program registers the handler before its first
+// request, or after it with "late". With "pipeline", the handler registered
+// before the first request closes the file with a pipeline. Prints "closed"
+// after the close.
+int CloseAtExit( const std::vector<std::string> &args )
+{
+  if( args.empty() || args.size() > 2 ||
+      ( args.size() == 2 && args[1] != "late" && args[1] != "pipeline" ) )
+    Usage( "close-at-exit <url> [late|pipeline]" );
+
+  // Make the file before the registration of the handler: the destructor of
+  // the file then runs after the handler
+  static File file;
+
+  auto close = []
+  {
+    XRootDStatus st = file.Close();
+    if( !st.IsOK() )
+    {
+      std::cerr << "close: " << st.ToStr() << std::endl;
+      _exit( ExitError );
+    }
+    std::cout << "closed" << std::endl;
+  };
+
+  auto closePipeline = []
+  {
+    XRootDStatus st = WaitFor( Close( file ) );
+    if( !st.IsOK() )
+    {
+      std::cerr << "close: " << st.ToStr() << std::endl;
+      _exit( ExitError );
+    }
+    std::cout << "closed" << std::endl;
+  };
+
+  bool late     = args.size() == 2 && args[1] == "late";
+  bool pipeline = args.size() == 2 && args[1] == "pipeline";
+
+  if( !late ) atexit( pipeline ? +closePipeline : +close );
+  Check( file.Open( args[0], OpenFlags::Read ), "open" );
+  if( late ) atexit( close );
+  return 0;
+}
+
 const std::map<std::string, std::function<int( const std::vector<std::string>& )>> Commands =
 {
   { "read",       Read            },
   { "pgread",     PgRead          },
   { "readv",      ReadV           },
+  { "open",       Open            },
   { "stat",       Stat            },
+  { "visa",       Visa            },
   { "write",      Write           },
   { "pgwrite",    PgWrite         },
   { "writev",     WriteV          },
@@ -1280,6 +1389,7 @@ const std::map<std::string, std::function<int( const std::vector<std::string>& )
   { "threads",    Threads         },
   { "fork",       Fork            },
   { "open-users", OpenUsers       },
+  { "close-at-exit", CloseAtExit  },
   { "socket",     SocketHandShake },
   { "poller",     PollerHandShake },
   { "socket-transfer", SocketTransfer },

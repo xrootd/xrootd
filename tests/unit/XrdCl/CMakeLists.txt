@@ -1,12 +1,15 @@
 add_unit_tests(
   SOURCES
     XrdClEnv.cc
+    XrdClJobManager.cc
     XrdClLocalFileHandler.cc
     XrdClPlugInManager.cc
     XrdClProtocolResp.cc
+    XrdClRestricted.cc
     XrdClTPFallBackCopyJob.cc
     XrdClURL.cc
     XrdClUtils.cc
+    XrdClXRootDResponses.cc
   LIBRARIES
     XrdCl
     XrdTestUtils
