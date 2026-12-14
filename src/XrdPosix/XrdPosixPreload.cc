@@ -770,6 +770,7 @@ int statx(int dirfd, const char *path, int flags,
    return XrdPosix_Statx(dirfd, path, flags, mask, stx);
 }
 }
+#endif
 
 /******************************************************************************/
 /*                               t e l l d i r                                */
@@ -840,4 +841,3 @@ ssize_t writev(int fildes, const struct iovec *iov, int iovcnt)
    return XrdPosix_Writev(fildes, iov, iovcnt);
 }
 }
-#endif
