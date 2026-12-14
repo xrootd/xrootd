@@ -132,3 +132,15 @@ teardown() {
          ([.entries[].path] | sort) == ["/encoding/report", "/encoding/report%3Ffinal"])
     ' <<< "$output"
 }
+
+@test "recursive JSON listings keep nested paths free of request parameters" {
+    mkdir -p "$SERVER_DATA/tree/sub"
+    printf 'nested' > "$SERVER_DATA/tree/sub/file"
+
+    run -0 xrdfs ls --json -R "$endpoint//tree?authz=fixture"
+    jq -es '
+        length == 1 and
+        (.[0] | .status.ok and (.status.partial | not) and
+         ([.entries[].path] | sort) == ["/tree/sub", "/tree/sub/file"])
+    ' <<< "$output"
+}
