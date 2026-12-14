@@ -1463,10 +1463,11 @@ ssize_t XrdPosixXrootd::Writev(int fildes, const struct iovec *iov, int iovcnt)
    ssize_t totbytes = 0;
    int i;
 
-// Return the results of the write for each iov segment
+// Return the results of the write for each iov segment. Write() returns -1
+// on failure and 0 for a segment which is empty, which is no failure.
 //
    for (i = 0; i < iovcnt; i++)
-       {if (!Write(fildes,(void *)iov[i].iov_base,(size_t)iov[i].iov_len))
+       {if (Write(fildes,(void *)iov[i].iov_base,(size_t)iov[i].iov_len) < 0)
            return -1;
         totbytes += iov[i].iov_len;
        }

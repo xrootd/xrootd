@@ -4,6 +4,9 @@ target_link_libraries(xrdposix-cat XrdPosixPreload)
 add_executable(xrdposix-unlink unlink.cc)
 target_link_libraries(xrdposix-unlink XrdPosixPreload)
 
+add_executable(xrdposix-writev writev.cc)
+target_link_libraries(xrdposix-writev XrdPosixPreload)
+
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_executable(xrdposix-statx statx.cc)
   target_link_libraries(xrdposix-statx XrdPosixPreload)
