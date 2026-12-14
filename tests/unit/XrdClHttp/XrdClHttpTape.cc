@@ -567,3 +567,14 @@ TEST(TapeRestApiTest, PreservesProblemResponseDetails)
   EXPECT_EQ(XrdClHttp::TapeProblemResponse(400, "not-json"),
             "HTTP 400: not-json");
 }
+
+TEST(TapeRestApiTest, RejectsArchiveInfoOutsideStorageEndpoint)
+{
+  XrdCl::Buffer arg;
+  arg.FromString("tape.archiveinfo\n"
+    "https://other.example.org/store/file");
+  XrdClHttp::TapeOperation operation(
+    kStorageUrl, XrdCl::QueryCode::Opaque, arg);
+  XrdClHttp::TapeHttpRequest request;
+  EXPECT_FALSE(operation.Start(request).IsOK());
+}

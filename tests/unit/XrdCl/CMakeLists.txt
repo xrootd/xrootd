@@ -1,6 +1,13 @@
 add_unit_tests(
   SOURCES
+    ${PROJECT_SOURCE_DIR}/src/XrdCl/XrdClFSCompatibility.cc
+    ${PROJECT_SOURCE_DIR}/src/XrdCl/XrdClFSRemove.cc
+    ${PROJECT_SOURCE_DIR}/src/XrdCl/XrdClFSURLCommand.cc
     XrdClEnv.cc
+    XrdClFSCompatibility.cc
+    XrdClFSRemove.cc
+    XrdClFSURLCommand.cc
+    XrdClStatInfo.cc
     XrdClJobManager.cc
     XrdClLocalFileHandler.cc
     XrdClPlugInManager.cc
