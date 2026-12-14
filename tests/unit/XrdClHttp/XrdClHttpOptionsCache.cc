@@ -41,6 +41,8 @@ TEST(OptionsCacheTest, ExcludesCredentialsAndRequestParameters)
 
 TEST(OptionsCacheTest, UsesTheRootPathForAnOriginWithoutAPath)
 {
+    EXPECT_EQ(VerbsCache::GetUrlKey("https://example.org?authz=token"),
+              "https://example.org:443/");
     EXPECT_EQ(VerbsCache::GetUrlKey("https://example.org"),
               "https://example.org:443/");
 }

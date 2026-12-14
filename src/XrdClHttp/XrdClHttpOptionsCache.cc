@@ -39,8 +39,8 @@ XrdClHttp::VerbsCache::shutdown_s XrdClHttp::VerbsCache::m_shutdowns;
 std::string
 XrdClHttp::VerbsCache::GetUrlKey(const std::string &url)
 {
-    auto fragment = url.find('#');
-    XrdCl::URL parsed(url.substr(0, fragment));
+    // A query can follow the authority directly, without a leading slash.
+    XrdCl::URL parsed(url.substr(0, url.find_first_of("?#")));
     if (!parsed.IsValid()) return {};
     return parsed.GetLocation();
 }

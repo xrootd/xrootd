@@ -447,9 +447,7 @@ bool HeaderParser::Parse(const std::string &header_line)
         std::string_view val(header_value);
         while (!val.empty()) {
             auto found = val.find(',');
-            std::string method(val.substr(0, found));
-            XrdCl::Utils::Trim(method);
-            if (method == "PROPFIND") {
+            if (trim_view(val.substr(0, found)) == "PROPFIND") {
                 auto new_verbs = static_cast<unsigned>(m_allow_verbs) | static_cast<unsigned>(VerbsCache::HttpVerb::kPROPFIND);
                 m_allow_verbs = static_cast<VerbsCache::HttpVerb>(new_verbs);
             }
