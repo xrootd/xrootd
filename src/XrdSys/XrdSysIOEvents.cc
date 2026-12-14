@@ -30,6 +30,9 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <fcntl.h>
+#include <sched.h>
+#include <unistd.h>
   
 #include "XrdSys/XrdSysE2T.hh"
 #include "XrdSys/XrdSysFD.hh"
@@ -291,6 +294,7 @@ XrdSys::IOEvents::Channel::Channel(Poller   *pollP, int   fd,
    inTOQ    = 0;
    pollEnt  = 0;
    chStat   = isClear;
+   chFD     = -1;
    Reset(&pollInit, fd);
 
    pollP->Attach(this);
@@ -493,8 +497,11 @@ void XrdSys::IOEvents::Channel::GetCallBack(CallBack **cbP, void **cbArg)
 void XrdSys::IOEvents::Channel::Reset(XrdSys::IOEvents::Poller *thePoller,
                                       int fd, int eNum)
 {
+// A detach keeps the descriptor, and the poller threads read it without the
+// lock of the channel. Thus write the descriptor only when it changes.
+//
      chPoller = thePoller;
-     chFD     = fd;
+     if (chFD != fd) chFD = fd;
      chFault  = eNum;
      chRTO    = 0;
      chWTO    = 0;
@@ -576,6 +583,7 @@ XrdSys::IOEvents::Poller::Poller(int rFD, int cFD)
 //
    attBase         = 0;
    tmoBase         = 0;
+   exclNum         = 0;
    cmdFD           = cFD;
    reqFD           = rFD;
    wakePend        = false;
@@ -788,10 +796,13 @@ XrdSys::IOEvents::Poller *XrdSys::IOEvents::Poller::Create(int         &eNum,
        return 0;
       }
 
-// Now start a thread to handle this poller object
+// Now start a thread to handle this poller object. The thread is joinable,
+// thus Stop() can wait until it really ends.
 //
    if ((eNum = XrdSysThread::Run(&tid, XrdSys::IOEvents::BootStrap::Start,
-                                 (void *)&pArg, XRDSYSTHREAD_BIND, "Poller")))
+                                 (void *)&pArg,
+                                 XRDSYSTHREAD_BIND | XRDSYSTHREAD_HOLD,
+                                 "Poller")))
       {if (eTxt) *eTxt = "creating poller thread"; return 0;}
 
 // Now wait for the thread to finish initializing before we allow use
@@ -806,6 +817,7 @@ XrdSys::IOEvents::Poller *XrdSys::IOEvents::Poller::Create(int         &eNum,
    if (pArg.retCode)
       {if (eTxt) *eTxt = (pArg.retMsg ? pArg.retMsg : "starting poller");
        eNum = pArg.retCode;
+       XrdSysThread::Join(tid, 0);
        delete pArg.pollP;
        return 0;
       }
@@ -856,12 +868,19 @@ void XrdSys::IOEvents::Poller::Detach(XrdSys::IOEvents::Channel *cP,
           else if (attBase == cP) attBase = 0;
       }
 
-// Exclude this channel from the associated poll set, don't hold the ad lock
+// Exclude this channel from the associated poll set, don't hold the ad lock.
+// Stop() closes the pipe under this lock, thus read the descriptor here. The
+// exclude uses the poll set, thus Stop() waits for it before its shutdown.
 //
+   bool doExcl = detFD && cmdFD >= 0;
+   if (doExcl) exclNum++;
    adMutex.UnLock();
-   if (detFD)
-      {cP->inPSet = 0;
-       if (cmdFD >= 0) Exclude(cP, isLocked, !ISPOLLER);
+   if (detFD) cP->inPSet = 0;
+   if (doExcl)
+      {Exclude(cP, isLocked, !ISPOLLER);
+       adMutex.Lock();
+       exclNum--;
+       adMutex.UnLock();
       }
 }
   
@@ -907,6 +926,25 @@ int XrdSys::IOEvents::Poller::GetRequest()
    return 0;
 }
   
+/******************************************************************************/
+/* Private:                  C o n f i r m C m d s                            */
+/******************************************************************************/
+
+void XrdSys::IOEvents::Poller::ConfirmCmds()
+{
+   PipeData cmd;
+   int flags;
+
+// The poller thread ended and cmdMutex is held, thus no one else reads or
+// writes the pipe. Confirm each command which waits for a confirmation.
+//
+   if (reqFD < 0) return;
+   if ((flags = fcntl(reqFD, F_GETFL)) < 0
+   ||  fcntl(reqFD, F_SETFL, flags | O_NONBLOCK) < 0) return;
+   while (read(reqFD, (char *)&cmd, sizeof(cmd)) == (ssize_t)sizeof(cmd))
+         if (cmd.req >= PipeData::Post && cmd.theSem) cmd.theSem->Post();
+}
+
 /******************************************************************************/
 /* Protected:                       I n i t                                   */
 /******************************************************************************/
@@ -997,22 +1035,29 @@ int XrdSys::IOEvents::Poller::Poll2Enum(short events)
   
 int XrdSys::IOEvents::Poller::SendCmd(PipeData &cmd)
 {
+   XrdSysSemaphore mySem(0);
+   bool doWait = cmd.req >= PipeData::Post;
    int wlen;
 
-// Pipe writes are atomic so we don't need locks. Some commands require
-// confirmation. We handle that here based on the command. Note that pipes
-// gaurantee that all of the data will be written or we will block.
+// Pipe writes are atomic. Some commands require confirmation, which we wait
+// for here. The write is done under cmdMutex: after the end of the poller
+// thread, Stop() confirms the commands which are still in the pipe under this
+// lock, and closes the pipe. Thus each command is either processed or
+// confirmed, and a command after the close fails.
 //
-   if (cmd.req >= PipeData::Post)
-      {XrdSysSemaphore mySem(0);
-       cmd.theSem = &mySem;
-       do {wlen = write(cmdFD, (char *)&cmd, sizeof(PipeData));}
-          while (wlen < 0 && errno == EINTR);
-       if (wlen > 0) mySem.Wait();
+   if (doWait) cmd.theSem = &mySem;
+   cmdMutex.Lock();
+   if (cmdFD < 0)
+      {cmdMutex.UnLock();
        cmd.theSem = nullptr;
-      } else {
-       do {wlen = write(cmdFD, (char *)&cmd, sizeof(PipeData));}
-          while (wlen < 0 && errno == EINTR);
+       return EPIPE;
+      }
+   do {wlen = write(cmdFD, (char *)&cmd, sizeof(PipeData));}
+      while (wlen < 0 && errno == EINTR);
+   cmdMutex.UnLock();
+   if (doWait)
+      {if (wlen > 0) mySem.Wait();
+       cmd.theSem = nullptr;
       }
 
 // All done
@@ -1054,24 +1099,42 @@ void XrdSys::IOEvents::Poller::Stop()
 //
    if (cmdFD == -1) {adMutex.UnLock(); return;}
 
-// First we must stop the poller thread in an orderly fashion.
+// First we must stop the poller thread in an orderly fashion. The thread
+// confirms the stop before it ends, thus we also wait until it has ended.
+// Otherwise, it can still run when the process exits and the C library and
+// OpenSSL free their data (e.g. OPENSSL_cleanup()), which corrupts the heap.
 //
    adMutex.UnLock();
-   SendCmd(cmdbuff);
+   if (!SendCmd(cmdbuff)) XrdSysThread::Join(pollTid, 0);
    adMutex.Lock();
 
-// Close the pipe communication mechanism
+// Close the pipe communication mechanism. Another thread can have written a
+// command after the stop command, which the poller thread did not read. Confirm
+// such commands, otherwise their senders wait forever.
 //
+   cmdMutex.Lock();
+   ConfirmCmds();
    close(cmdFD); cmdFD = -1;
    close(reqFD); reqFD = -1;
+   cmdMutex.UnLock();
 
 // Run through cleaning up the channels. While there should not be any other
 // operations happening on this poller, we take the conservative approach.
 //
+// Channel::Delete() locks the channel and then adMutex, and it can free the
+// channel at once. Thus lock the channel while adMutex is still held, which
+// needs a try in this order. If a delete holds the channel, let it finish:
+// it removes the channel from the list.
+//
    while((cP = attBase))
-        {REMOVE(attBase, attList, cP);
+        {if (!cP->chMutex.CondLock())
+            {adMutex.UnLock();
+             sched_yield();
+             adMutex.Lock();
+             continue;
+            }
+         REMOVE(attBase, attList, cP);
          adMutex.UnLock();
-         cP->chMutex.Lock();
          doCB = cP->chCB != 0 && (cP->chEvents & Channel::stopEvent);
          if (cP->inTOQ) TmoDel(cP);
          cP->Reset(&pollErr1, cP->chFD, EIDRM);
@@ -1084,6 +1147,15 @@ void XrdSys::IOEvents::Poller::Stop()
             } else cP->chMutex.UnLock();
          adMutex.Lock();
         }
+
+// Wait for the excludes which started before the close of the pipe: they
+// still use the poll set. A later detach does not exclude.
+//
+   while (exclNum)
+         {adMutex.UnLock();
+          sched_yield();
+          adMutex.Lock();
+         }
 
 // Now invoke the poller specific shutdown
 //

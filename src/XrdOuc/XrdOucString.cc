@@ -29,6 +29,8 @@
 #include <cstdio>
 #include <cstring>
 #include <climits>
+#include <string>
+#include <vector>
 
 #include "XrdOuc/XrdOucString.hh"
 
@@ -83,7 +85,7 @@ int XrdOucString::adjust(int ls, int &j, int &k, int nmx)
    nlen = (nlen > 0) ? nlen : 0;
    // Check max, if required
    if (nmx > 0 && nmx < nlen) {
-      k = j + 1 + nmx;
+      k = j + nmx - 1;
       nlen = nmx;
    }
    // We are done   
@@ -118,8 +120,14 @@ char *XrdOucString::bufalloc(int nsz)
 
    // Resize, if different from what we have
    if (sz != siz) {
-      if ((nstr = (char *)realloc(str, sz)))
+      if ((nstr = (char *)realloc(str, sz))) {
          siz = sz;
+         // Keep a null-terminated string: realloc() does not initialize the
+         // new bytes, and a smaller buffer truncates the string
+         if (len > siz-1)
+            len = siz-1;
+         nstr[len] = 0;
+      }
    } else
       // Do nothing
       nstr = str;
@@ -164,9 +172,7 @@ XrdOucString::XrdOucString(const char *s, int ls)
    // If required, allocate the buffer to the requested size
    if (ls > 0)
       str = bufalloc(ls+1);
-   int lr = s ? strlen(s) : 0;
-   if (lr >= 0)
-      assign(s,0,ls-1);
+   assign(s,0,ls-1);
 }
 
 //___________________________________________________________________________
@@ -452,45 +458,33 @@ int XrdOucString::matches(const char *s, char wch)
    if (ls == 1)
       return 1;
 
+   // Match the whole string, from the first to the last character: a
+   // wild char matches any sequence of characters. On a mismatch after a
+   // wild char, let the last wild char take one more character.
    int rc = 1;
-   // Starting position for the check
-   int cs = 0;
-
-   // token delimiters and size
-   int tb = 0;                  // begin
-   char *ps = (char *)strchr(s+tb,wch);
-   bool next = 1;
-   while (next) {
-
-      // token end
-      int te = ps ? (ps - s) : ls;
-      // token size
-      int ts = te - tb;
-
-      if (ts) {
-         bool found = 0;
-         while (cs < len) {
-            if (!strncmp(str+cs,s+tb,ts)) {
-               cs += ts;
-               found = 1;
-               break;
-            }
-            cs++;
-         }
-         if (!found) {
-            rc = 0;
-            break;
-         }
+   const char *t = str;          // position in the local string
+   const char *p = s;            // position in the pattern
+   const char *star = 0;         // last wild char of the pattern
+   const char *tstar = 0;        // position in the string after it
+   while (*t) {
+      if (*p == wch) {
+         star = p++;
+         tstar = t;
+      } else if (*p && *p == *t) {
+         p++;
+         t++;
+      } else if (star) {
+         p = star + 1;
+         t = ++tstar;
+      } else {
+         rc = 0;
+         break;
       }
-      // next token begin, if any
-      tb = te + 1;
-      ps = (tb < ls) ? (char *)strchr(s+tb, wch) : 0;
-      next = (ps || (tb < ls)) ? 1 : 0;
    }
-
-   // If s does not end with a wild card
-   // make sure that everything has been checked
-   if (s[ls-1] != wch && cs < len)
+   // Only wild chars can be left in the pattern
+   while (rc > 0 && *p == wch)
+      p++;
+   if (*p)
       rc = 0;
 
    // The number of chars matching is the number of chars in s
@@ -514,7 +508,9 @@ void XrdOucString::assign(const char *s, int j, int k)
    // For k == -1 assign all string starting from position j (inclusive).
    // Use j == 0 and k == -1 to assign the full string.
 
-   int ls = s ? strlen(s) : 0;
+   // With an end of the portion, read only up to it: s can be a buffer
+   // without a null byte, for example in XrdOucString(const char *, int)
+   int ls = s ? ((k >= 0) ? (int)strnlen(s, (size_t)k+1) : (int)strlen(s)) : 0;
    if (!s) {
       // We are passed an empty string
       if (str) {
@@ -530,7 +526,8 @@ void XrdOucString::assign(const char *s, int j, int k)
          str = bufalloc(nlen+1);
       if (str) {
          if (nlen > 0) {
-            strncpy(str,s+j,nlen);
+            // s can be inside the local string
+            memmove(str,s+j,nlen);
             str[nlen] = 0;
             len = nlen;
          } else {
@@ -641,6 +638,14 @@ void XrdOucString::insert(const char *s, int start, int ls)
    int at = start;
    at = (at < 0 || at > len) ? len : at; 
 
+   // If s is inside the local string, insert a copy: the allocation can
+   // move the local string
+   if (s && str && s >= str && s < str + siz) {
+      std::string copy(s, (ls > 0) ? (size_t)ls : strlen(s));
+      insert(copy.c_str(), at, (int)copy.size());
+      return;
+   }
+
    if (s) {
       int lstr = (ls > 0) ? ls : strlen(s);
       if (str) {
@@ -736,8 +741,8 @@ int XrdOucString::replace(const char *s1, const char *s2, int from, int to)
    // 'to' (inclusive).
    // Return signed size of length modification (in bytes)
 
-   // We must have something to replace
-   if (!str || len <= 0 || !s1 || !s2)
+   // We must have something to replace. A null s2 erases s1.
+   if (!str || len <= 0 || !s1)
       return 0;
    
    // The string to replace must be defined and not empty
@@ -752,15 +757,17 @@ int XrdOucString::replace(const char *s1, const char *s2, int from, int to)
    // length of replacing string
    int l2 = s2 ? strlen(s2) : 0;
 
-   // If new string is longer we need number of occurencies
-   int nr = 0;
+   // If new string is longer we need the positions of the occurrences,
+   // from the start as in the other cases
+   std::vector<int> pos;
    if (l1 < l2) {
       int at = find(s1,from);
       while (at > -1 && at <= (to-l1+1)) {
-         nr++;
+         pos.push_back(at);
          at = find(s1,at+l1);
       }
    }
+   int nr = (int)pos.size();
 
    // New size
    int nlen = (nr > 0) ? (len + nr*(l2-l1)) : len ;
@@ -796,20 +803,17 @@ int XrdOucString::replace(const char *s1, const char *s2, int from, int to)
             at = find(s1,at+l1);
          }
       } else if (dd > 0) {
-         int nc = nr;
-         int at = rfind(s1,to);
+         // Move the bytes from the end, so that each byte moves before
+         // a replacement overwrites it
          int atn = len;
-         while (at > -1 && at >= from) {
+         for (int nc = nr; nc > 0; nc--) {
+            int at = pos[nc-1];
             int ln = atn - at - l1;
             char *pc = str + at + l1 + nc*dd;
             if (ln > 0)
                memmove(pc,str+at+l1,ln);
-            if (l2 > 0)
-               memcpy(pc-l2,s2,l2);
-            nc--;
+            memcpy(pc-l2,s2,l2);
             atn = at;
-            if( at - l1 < 0 ) at = -1;
-            else at = rfind(s1,at-l1);
          }
          dl = nr*dd;
       }
@@ -962,19 +966,22 @@ void XrdOucString::hardreset()
 //___________________________________________________________________________
 void XrdOucString::reset(const char c, int j, int k)
 {
-   // Reset string making sure to erase completely the information.
+   // Set the bytes from j to k (inclusive) of the buffer to c; with c = 0,
+   // this erases completely the information. The last byte of the buffer
+   // stays a null byte, and the string ends at the first null byte.
 
-   j = (j >= 0 && j < siz) ? j : 0;
-   k = (k >= j && k < siz) ? k : siz-1;
-
-   if (!str)
+   if (!str || siz < 2)
       return;
+
+   j = (j >= 0 && j < siz-1) ? j : 0;
+   k = (k >= j && k < siz-1) ? k : siz-2;
 
    for (int i = j; i <= k; i++)
       str[i] = c;
 
-   while (str[len-1] == 0)
-      --len; 
+   if (k >= len)
+      str[k+1] = 0;
+   len = strlen(str);
 }
 
 //______________________________________________________________________________
@@ -1120,8 +1127,9 @@ int XrdOucString::operator==(const char *s)
 {
    // Compare string at s to local string: return 1 if matches, 0 if not
 
+   // An empty string can have no buffer
    if (s && (strlen(s) == (unsigned int)len))
-      if (!strncmp(str,s,len))
+      if (len == 0 || !strncmp(str,s,len))
          return 1;
    return 0;
 }
@@ -1131,8 +1139,9 @@ int XrdOucString::operator==(const XrdOucString s)
 {
    // Compare string s to local string: return 1 if matches, 0 if not
 
+   // An empty string can have no buffer
    if (s.length() == len)
-      if (!strncmp(str,s.c_str(),len))
+      if (len == 0 || !strncmp(str,s.c_str(),len))
          return 1;
    return 0;
 }
@@ -1274,14 +1283,15 @@ bool XrdOucString::isdigit(int from, int to)
    // Make sure inputs make sense
    if (len <= 0) return 0;
 
-   // Adjust range
+   // Adjust range: inside the string
    if (from < 0 || from > (len-1)) from = 0;
-   if (to < from) to = len - 1;
+   if (to < from || to > (len-1)) to = len - 1;
 
    char *c = str + from;
 
-   // Skip initial '-'
+   // Skip initial '-', which must have digits after it
    if (*c == '-') c++;
+   if (c > str + to) return 0;
 
    while (c <= str + to) {
       if (*c < 48 || *c > 57) return 0;
@@ -1300,9 +1310,9 @@ long XrdOucString::atoi(int from, int to)
 
    if (!isdigit(from, to)) return LONG_MAX;
 
-   // Adjust range
+   // Adjust range, as in isdigit()
    if (from < 0 || from > (len-1)) from = 0;
-   if (to < from) to = len - 1;
+   if (to < from || to > (len-1)) to = len - 1;
 
    // Save end char
    char e = str[to+1];

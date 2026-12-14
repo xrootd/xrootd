@@ -16,7 +16,9 @@ DST=$2
 # If a TPC gateway is used, the destination has to be adjusted to prepend
 # root://${XRDXROOTD_ORIGIN} because otherwise the gateway will try to copy
 # data into its own local filesystem. If no gateway is used, this part of
-# the script can be removed.
+# the script can be removed. The server runs this script in the restricted
+# mode of the client (XRD_RESTRICTEDMODE=1), so if the origin is on the
+# local host, the configuration of the server needs "tpc.allow local".
 
 if [[ -n "${XRDXROOTD_ORIGIN}" ]]; then
 	DST="root://${XRDXROOTD_ORIGIN}/${DST}"

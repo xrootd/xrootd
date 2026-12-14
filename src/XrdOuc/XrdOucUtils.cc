@@ -1572,6 +1572,71 @@ std::string XrdOucUtils::NormalizePath(const std::string &path) {
     return result;
 }
 
+bool XrdOucUtils::rpCheck(char *path, char **opaque)
+{
+  char *cp;
+
+  if (!(cp = strchr(path, '?'))) *opaque = nullptr;
+     else {*cp = '\0'; *opaque = cp + 1;
+           if (!**opaque) *opaque = nullptr;
+          }
+
+  if (*path != '/') return false;
+
+  while ((cp = strchr(path, '/')))
+        {path = cp + 1;
+         if (path[0] == '.' && path[1] == '.' && (path[2] == '/' || path[2] == '\0'))
+            return true;
+        }
+  return false;
+}
+
+size_t XrdOucUtils::Squash(char *path)
+{
+  char *ofn, *ifn = path;
+
+  if (*path != '/') return strlen(path);
+
+  // Find the first duplicate slash or "." component; most paths have none
+  while (*ifn)
+        {if (*ifn == '/' && (ifn[1] == '/' || (ifn[1] == '.' && ifn[2] == '/')))
+            break;
+         ifn++;
+        }
+
+  if (!*ifn) return ifn - path;
+
+  ofn = ifn;
+  while (*ifn) {*ofn = *ifn++;
+                while (*ofn == '/')
+                   {while (*ifn == '/') ifn++;
+                    if (ifn[0] == '.' && ifn[1] == '/') ifn += 2;
+                       else break;
+                   }
+                ofn++;
+               }
+  *ofn = '\0';
+
+  return ofn - path;
+}
+
+int XrdOucUtils::CheckExportPath(std::string &path,
+                                 const std::function<int(const char *, int)> &validate)
+{
+  char *opaque;
+
+  if (path.empty() || path[0] != '/') return 0;
+
+  // The functions change the buffer of the string in place and can only
+  // shorten it
+  if (rpCheck(path.data(), &opaque)) {
+    path.resize(strlen(path.c_str()));
+    return 0;
+  }
+  path.resize(Squash(path.data()));
+  return validate(path.c_str(), static_cast<int>(path.size()));
+}
+
 void XrdOucUtils::trim(std::string &str) {
     // Trim leading non-letters
     while( str.size() && !isgraph(str[0]) ) str.erase(str.begin());

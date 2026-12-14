@@ -456,6 +456,19 @@ namespace XrdCl
 
         if( !operation ) std::logic_error( "Empty pipeline!" );
 
+        //----------------------------------------------------------------------
+        // After the stop at exit, the operations fail at once, but no worker
+        // runs the job which reports their error. Thus report it here.
+        //----------------------------------------------------------------------
+        if( DefaultEnv::IsStoppedAtExit() )
+        {
+          XRootDStatus st( stError, errInvalidOp, 0,
+                           "the client threads stopped at exit" );
+          prms.set_value( st );
+          if( final ) final( st );
+          return;
+        }
+
         Operation<true> *opr = operation.release();
         PipelineHandler *h = opr->handler.get();
         if( h )

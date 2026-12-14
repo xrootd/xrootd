@@ -121,6 +121,10 @@ enum kgsiHandshakeOpts {
    kOptsDelPxy     = 256     // 0x0100: Delete the proxy PxyChain
 };
 
+// The options which a client can send. The other options give the state of
+// the server, for example which chains the handshake owns.
+const int kOptsClient = kOptsDlgPxy | kOptsFwdPxy | kOptsSigReq | kOptsCreatePxy;
+
 // Error codes
 enum kgsiErrors {
    kGSErrParseBuffer = 10000,       // 10000

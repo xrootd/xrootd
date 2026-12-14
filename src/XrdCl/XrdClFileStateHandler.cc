@@ -35,6 +35,7 @@
 #include "XrdCl/XrdClRedirectorRegistry.hh"
 #include "XrdCl/XrdClResponseJob.hh"
 #include "XrdCl/XrdClStatus.hh"
+#include "XrdCl/XrdClStopAtExit.hh"
 #include "XrdCl/XrdClURL.hh"
 #include "XrdCl/XrdClUtils.hh"
 #include "XrdCl/XrdClXRootDResponses.hh"
@@ -156,7 +157,8 @@ namespace
         uint32_t               bytesRead = pginf->GetLength();
         std::vector<uint32_t> &cksums    = pginf->GetCksums();
         char                  *buffer    = reinterpret_cast<char*>( pginf->GetBuffer() );
-        size_t                 nbpages   = XrdOucPgrwUtils::csNum( pgoff, bytesRead );
+        int                    fLen, lLen; // the 2-argument csNum() counts 1 page for 0 bytes
+        size_t                 nbpages   = XrdOucPgrwUtils::csNum( pgoff, bytesRead, fLen, lLen );
         uint32_t               pgsize    = XrdSys::PageSize - pgoff % XrdSys::PageSize;
         if( pgsize > bytesRead ) pgsize = bytesRead;
 
@@ -239,8 +241,8 @@ namespace
   {
     public:
 
-      PgReadRetryHandler( PgReadHandler *pgReadHandler, size_t pgnb ) : pgReadHandler( pgReadHandler ),
-                                                                        pgnb( pgnb )
+      PgReadRetryHandler( PgReadHandler *pgReadHandler, size_t pgnb, uint32_t pgsize ) :
+        pgReadHandler( pgReadHandler ), pgnb( pgnb ), pgsize( pgsize )
       {
 
       }
@@ -266,12 +268,13 @@ namespace
 
         XrdCl::PageInfo *pginf = 0;
         response->Get( pginf );
-        if( pginf->GetLength() > (uint32_t)XrdSys::PageSize || pginf->GetCksums().size() != 1 )
+        if( pginf->GetLength() != pgsize || pginf->GetCksums().size() != 1 )
         {
           Log *log = DefaultEnv::GetLog();
           log->Info( FileMsg, "[%p@%s] Failed to recover page #%zu.",
                      (void*)this, pgReadHandler->stateHandler->pFileUrl->GetObfuscatedURL().c_str(), pgnb );
-          // we retry a page at a time so the length cannot exceed 4KB
+          // we retry a page at a time, and a short retry (e.g. after a
+          // truncate) leaves the corrupted data in the user buffer
           DeleteArgs( status, response, hostList );
           pgReadHandler->HandleResponseWithHosts( new XRootDStatus( stError, errDataError ), 0, 0 );
           delete this;
@@ -313,6 +316,7 @@ namespace
 
       PgReadHandler *pgReadHandler;
       size_t         pgnb;
+      uint32_t       pgsize;
   };
 
   //----------------------------------------------------------------------------
@@ -1232,7 +1236,7 @@ namespace XrdCl
       return XRootDStatus( stError, errInvalidArgs, EINVAL,
                           "PgRead retry size exceeded 4KB." );
 
-    ResponseHandler *retryHandler = new PgReadRetryHandler( handler, pgnb );
+    ResponseHandler *retryHandler = new PgReadRetryHandler( handler, pgnb, size );
     XRootDStatus st = PgReadImpl( self, offset, size, buffer, PgReadFlags::Retry, retryHandler, timeout );
     if( !st.IsOK() ) delete retryHandler;
     return st;
@@ -2983,6 +2987,17 @@ namespace XrdCl
                                         MessageSendParams                 &sendParams )
   {
     //--------------------------------------------------------------------------
+    // After the stop at exit, a request in the recovery list waits forever,
+    // because the responses of the requests in flight never come
+    //--------------------------------------------------------------------------
+    if( gStoppedAtExit.load( std::memory_order_relaxed ) )
+    {
+      delete handler;
+      return XRootDStatus( stError, errInvalidOp, 0,
+                           "the client threads stopped at exit" );
+    }
+
+    //--------------------------------------------------------------------------
     // Recovering
     //--------------------------------------------------------------------------
     if( self->pFileState == Recovering )
@@ -3373,6 +3388,12 @@ namespace XrdCl
                                                ResponseHandler   *handler,
                                                MessageSendParams &sendParams )
   {
+    // The response of a local or Metalink request comes in a job of the job
+    // manager, and the job manager stops at exit (see PostMaster::Send)
+    if( gStoppedAtExit.load( std::memory_order_relaxed ) )
+      return XRootDStatus( stError, errInvalidOp, 0,
+                           "the client threads stopped at exit" );
+
     // first handle Metalinks
     if( pUseVirtRedirector && url.IsMetalink() )
       return MessageUtils::RedirectMessage( url, msg, handler,

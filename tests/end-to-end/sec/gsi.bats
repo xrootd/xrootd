@@ -39,6 +39,14 @@ teardown() {
         X509_USER_PROXY="$BATS_TEST_TMPDIR/xrdgsitest.proxy" run -0 xrdgsitest
 }
 
+# Before the check of the size of the first message, the server accepted such
+# credentials as a login with the identity of the host.
+@test "credentials of only the name of the protocol fail the authentication" {
+    require_commands python3
+    run -0 python3 "$SETUP_DIR/raw-client.py" localhost "$SERVER_PORT" auth gsi
+    assert_output --partial 'error 3030'
+}
+
 @test "the client authenticates with gsi" {
     xrdfs "$SERVER_URL" query config version
     run -0 grep -F 'Authenticated with gsi' "$XRD_LOGFILE"
@@ -57,6 +65,31 @@ teardown() {
 @test "a proxy given by a path relative to the current directory authenticates" {
     cp "$X509_USER_PROXY" relative.proxy
     X509_USER_PROXY=relative.proxy run -0 xrdfs "$SERVER_URL" query config version
+}
+
+# The server copied the name of the crypto module into a buffer of 10 bytes
+# on the heap and a buffer of 80 bytes on the stack.
+@test "a crypto module with a long name does not stop the server" {
+    python3 "$BATS_TEST_DIRNAME/gsi_certreq.py" --cryptomod "$(printf '%0200d' 0)" \
+        localhost "$SERVER_PORT"
+    run -0 python3 "$BATS_TEST_DIRNAME/gsi_certreq.py" localhost "$SERVER_PORT"
+    assert_output 'authmore'
+}
+
+@test "the server refuses a crypto module with a long name" {
+    run -0 python3 "$BATS_TEST_DIRNAME/gsi_certreq.py" --cryptomod "$(printf '%0200d' 0)" \
+        localhost "$SERVER_PORT"
+    assert_output 'error 3030'
+}
+
+@test "the server loads no library for a crypto module with a path in its name" {
+    python3 "$BATS_TEST_DIRNAME/gsi_certreq.py" --cryptomod '../ssl' localhost "$SERVER_PORT"
+    run -1 grep -F 'libXrdCrypto../ssl' "$SERVER_LOG"
+}
+
+@test "the server loads no crypto module which its configuration does not name" {
+    python3 "$BATS_TEST_DIRNAME/gsi_certreq.py" --cryptomod 'abc' localhost "$SERVER_PORT"
+    run -1 grep -F 'libXrdCryptoabc' "$SERVER_LOG"
 }
 
 @test "the client signs its requests" {
@@ -88,6 +121,36 @@ teardown() {
 # (protocol version 10600)
 @test "the server signs no data of the client and accepts an old client" {
     run -0 xrd-gsi-oracle localhost "$SERVER_PORT" "$CREDENTIALS/host.pem"
+}
+
+# The option 0x20 (kOptsDelChn) is a flag of the server: with it, the server
+# deleted the CA chain of its cache at the end of the handshake. The next
+# handshake then used the deleted chain.
+@test "a client option for the server does not stop the next handshake" {
+    python3 "$BATS_TEST_DIRNAME/gsi_certreq.py" --options 0x20 localhost "$SERVER_PORT"
+    run -0 python3 "$BATS_TEST_DIRNAME/gsi_certreq.py" localhost "$SERVER_PORT"
+    assert_output 'authmore'
+}
+
+@test "the server accepts the proxy options of the client" {
+    # kOptsDlgPxy | kOptsSigReq | kOptsCreatePxy
+    run -0 python3 "$BATS_TEST_DIRNAME/gsi_certreq.py" --options 0x85 localhost "$SERVER_PORT"
+    assert_output 'authmore'
+}
+
+@test "a client which asks the server to sign a delegated proxy authenticates" {
+    XrdSecDEBUG=3 XrdSecGSIDELEGPROXY=1 run -0 xrdfs "$SERVER_URL" query config version
+    assert_output --partial 'OUT: bpar: kXGC_sigpxy'
+}
+
+@test "a client which forwards its proxy authenticates" {
+    XrdSecDEBUG=3 XrdSecGSIDELEGPROXY=2 run -0 xrdfs "$SERVER_URL" query config version
+    assert_output --partial 'OUT: bpar: kXGC_sigpxy'
+}
+
+@test "the server refuses a second request for its certificate" {
+    run -0 python3 "$BATS_TEST_DIRNAME/gsi_certreq.py" --count 2 localhost "$SERVER_PORT"
+    assert_output $'authmore\nerror 3030'
 }
 
 @test "a proxy which others can read cannot log in over TLS" {

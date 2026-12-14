@@ -131,8 +131,12 @@ int XrdSutRndm::GetString(int opt, int len, XrdOucString &str)
 
    //  Default option 0
    if (opt < 0 || opt > 3) {
-      opt = 0;
       DEBUG("unknown option: " <<opt <<": assume 0");
+      opt = 0;
+   }
+   if (len < 0) {
+      errno = EINVAL;
+      return -1;
    }
    DEBUG("enter: len: " <<len <<" (type: " <<cOpt[opt] <<")");
 
@@ -191,6 +195,11 @@ char *XrdSutRndm::GetBuffer(int len, int opt)
 
    DEBUG("enter: len: " <<len);
 
+   if (len < 0) {
+      errno = EINVAL;
+      return 0;
+   }
+
    // Init Random machinery ... if needed
    if (!fgInit) {
       Init();
@@ -215,9 +224,10 @@ char *XrdSutRndm::GetBuffer(int len, int opt)
          i = 0xFF & (frnd >> m);
          bool keep = 1;
          if (filter) {
+            // The masks have only the ASCII characters
             j = i / 32;
             l = i - j * 32;
-            keep = (XrdSutCharMsk[opt][j%4] & (1 << l));
+            keep = (i < 128) && (XrdSutCharMsk[opt][j] & (1u << l));
          }
          if (keep) {
             buf[k] = i;

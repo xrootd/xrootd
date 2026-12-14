@@ -51,6 +51,7 @@
 #include "XrdOuc/XrdOucTokenizer.hh"
 #include "XrdOuc/XrdOucUtils.hh"
 #include "XrdSec/XrdSecEntityAttr.hh"
+#include "XrdSec/XrdSecEntityXtra.hh"
 #include "XrdSec/XrdSecInterface.hh"
 #include "XrdSec/XrdSecProtector.hh"
 #include "XrdSys/XrdSysE2T.hh"
@@ -210,6 +211,12 @@ int XrdXrootdProtocol::do_Auth()
 // Ignore authenticate requests if security turned off
 //
    if (!CIA) return Response.Send();
+
+// A request without credentials has no argument buffer of its own
+//
+   if (!argp || !Request.header.dlen)
+      return Response.Send(kXR_ArgMissing, "Required argument not present");
+
    cred.size   = Request.header.dlen;
    cred.buffer = argp->buff;
 
@@ -243,6 +250,7 @@ int XrdXrootdProtocol::do_Auth()
       {rc = Response.Send(); Status &= ~XRD_NEED_AUTH; SI->Bump(SI->LoginAU);
        AuthProt->Entity.ueid = mySID;
        Client = &AuthProt->Entity; numReads = 0; strcpy(Entity.prot, "host");
+       XrdSecEntityXtra::SaveLoginIdentity(*Client);
        if (TRACING(TRACE_AUTH)) Client->Display(eDest);
        if (DHS) Protect = DHS->New4Server(*AuthProt,clientPV&XrdOucEI::uVMask);
        if (Monitor.Logins() && Monitor.Auths()) MonAuth();
@@ -491,6 +499,18 @@ int XrdXrootdProtocol::do_CKsum(int canit)
 //
    if (!JobCKS)
       return Response.Send(kXR_ServerError, "Logic error computing checksum.");
+
+// The local query above authorizes the request. An external program has no
+// local query, so do a stat of the file in the file system, which authorizes
+// the request. A token module also sets the mapped name of the request in
+// this step. A manager redirects the client to a server which has the file.
+//
+   if (!JobLCL)
+      {XrdOucErrInfo myError(Link->ID, Monitor.Did, clientPV);
+       struct stat buf;
+       if ((rc = osFS->stat(argp->buff, &buf, myError, CRED, opaque)))
+          return fsError(rc, 0, myError, argp->buff, opaque);
+      }
 
 // Check if multiple checksums are supported and construct right argument list
 // We make a concession to a wrongly placed setfsuid/gid plugin. Fortunately,
@@ -1202,6 +1222,7 @@ int XrdXrootdProtocol::do_Login()
    Entity.tident = Entity.pident = Link->ID;
    Entity.addrInfo = Link->AddrInfo();
    Client = &Entity;
+   XrdSecEntityXtra::SaveLoginIdentity(*Client);
 
 // Format the numeric client address for monitoring (no DNS lookup)
 //
@@ -3226,7 +3247,10 @@ int XrdXrootdProtocol::do_Statx()
 // Cycle through all of the paths in the list
 //
    while((path = pathlist.GetLine()))
-        {if (rpCheck(path, &opaque)) return rpEmsg("Stating", path);
+        {// Each path has its own opaque, thus its own token. A path must not
+         // get the identity that a token mapped for an earlier path.
+         XrdSecEntityXtra::ResetRequestIdentity(*Client);
+         if (rpCheck(path, &opaque)) return rpEmsg("Stating", path);
          if (!Squash(path))          return vpEmsg("Stating", path);
          rc = osFS->stat(path, mode, myError, CRED, opaque);
          TRACEP(FS, "rc=" <<rc <<" stat " <<path);
@@ -4453,26 +4477,12 @@ void XrdXrootdProtocol::MonAuth()
 
 int XrdXrootdProtocol::rpCheck(char *fn, char **opaque)
 {
-   char *cp;
-
    if (*fn != '/')
       {if (!(XPList.Opts() & XROOTDXP_NOSLASH)) return 1;
        if (  XPList.Opts() & XROOTDXP_NOCGI) {*opaque = 0; return 0;}
       }
 
-   if (!(cp = index(fn, '?'))) *opaque = 0;
-      else {*cp = '\0'; *opaque = cp+1;
-            if (!**opaque) *opaque = 0;
-           }
-
-   if (*fn != '/') return 0;
-
-   while ((cp = index(fn, '/')))
-         {fn = cp+1;
-          if (fn[0] == '.' && fn[1] == '.' && (fn[2] == '/' || fn[2] == '\0'))
-             return 1;
-         }
-   return 0;
+   return XrdOucUtils::rpCheck(fn, opaque);
 }
 
 /******************************************************************************/
@@ -4514,31 +4524,9 @@ int XrdXrootdProtocol::SetSF(kXR_char *fhandle, bool seton)
 
 int XrdXrootdProtocol::Squash(char *fn)
 {
-   char *ofn, *ifn = fn;
-
    if (*fn != '/') return XPList.Opts();
 
-   while(*ifn)
-        {if (*ifn == '/')
-            if (*(ifn+1) == '/'
-            || (*(ifn+1) == '.' && *(ifn+1) && *(ifn+2) == '/')) break;
-         ifn++;
-        }
-
-   if (!*ifn) return XPList.Validate(fn, ifn-fn);
-
-   ofn = ifn;
-   while(*ifn) {*ofn = *ifn++;
-                while(*ofn == '/')
-                   {while(*ifn == '/') ifn++;
-                    if (ifn[0] == '.' && ifn[1] == '/') ifn += 2;
-                       else break;
-                   }
-                ofn++;
-               }
-   *ofn = '\0';
-
-   return XPList.Validate(fn, ofn-fn);
+   return XPList.Validate(fn, XrdOucUtils::Squash(fn));
 }
 
 /******************************************************************************/

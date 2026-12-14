@@ -21,6 +21,7 @@ class XrdOucStream;
 class XrdSfsFile;
 class XrdSfsFileSystem;
 class XrdXrootdTpcMon;
+class XrdXrootdXPath;
 typedef void CURL;
 
 namespace TPC {
@@ -199,12 +200,14 @@ private:
     static uint64_t m_monid;
     XrdSysError m_log;
     XrdSfsFileSystem *m_sfs;
+    XrdXrootdXPath *m_exports{nullptr}; // The exported paths of the xrootd protocol
     std::shared_ptr<XrdTlsTempCA> m_ca_file;
 
-    // 16 blocks in flight at 16 MB each, meaning that there will be up to 256MB
-    // in flight; this is equal to the bandwidth delay product of a 200ms transcontinental
-    // connection at 10Gbps.
-    static const int m_pipelining_multiplier = 16;
+    // 16 buffers of a block (16 MB) for each stream. Each stream transfers one
+    // block at a time, and waits one round trip between its blocks. The blocks
+    // of the streams arrive out of order, and the buffers keep the data which
+    // arrives before the data in front of it is written.
+    static const int m_buffers_per_stream = 16;
 
     bool usingEC; // indicate if XrdEC is used
 

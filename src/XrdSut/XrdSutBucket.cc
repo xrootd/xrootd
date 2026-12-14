@@ -63,7 +63,7 @@ XrdSutBucket::XrdSutBucket(XrdOucString &s, int ty)
 {
    // Constructor
 
-   membuf = 0;
+   buffer = membuf = 0;
    size = 0;
    type = ty;
 
@@ -82,11 +82,13 @@ XrdSutBucket::XrdSutBucket(XrdSutBucket &b)
 {
    // Copy constructor
 
-   membuf = new char[b.size]; 
-   if (membuf) {
+   buffer = membuf = 0;
+   type = b.type;
+   size = 0;
+   if (b.buffer && b.size > 0) {
+      membuf = new char[b.size];
       memcpy(membuf,b.buffer,b.size);
       buffer = membuf;
-      type = b.type;
       size = b.size;
    }
 }
@@ -114,6 +116,7 @@ int XrdSutBucket::Update(XrdOucString &s, int ty)
    if (membuf)
       delete[] membuf;
    membuf = buffer = 0;
+   size = 0;
    if (s.length()) {
       membuf = new char [s.length()];
       if (membuf) {
@@ -158,6 +161,8 @@ void XrdSutBucket::ToString(XrdOucString &s)
    // (nb: the caller must be sure that the operation makes sense)
 
    s = "";
+   if (!buffer || size <= 0)
+      return;
    char *b = new char[size+1];
    if (b) {
       memcpy(b,buffer,size);
@@ -203,7 +208,7 @@ void XrdSutBucket::Dump(int opt)
       char chex[8];
       sprintf(chex," 0x%02x",(int)(i & 0xFF));
       bhex.append( chex );
-      if (isascii && ((XrdSutCharMsk[0][j] & (1 << (31-l+1))) || i == 0x20)) {
+      if (isascii && ((XrdSutCharMsk[0][j] & (1u << (31-l))) || i == 0x20)) {
          bpri[curpri] = i;
       } else {
          bpri[curpri] = '.';
@@ -237,7 +242,7 @@ int XrdSutBucket::operator==(const XrdSutBucket &b)
    // Compare bucket b to local bucket: return 1 if matches, 0 if not
 
    if (b.size == size)
-      if (!memcmp(buffer,b.buffer,size))
+      if (size <= 0 || !memcmp(buffer,b.buffer,size))
          return 1;
    return 0;
 }

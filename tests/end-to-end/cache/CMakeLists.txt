@@ -11,9 +11,11 @@ add_bats_tests(checksum.bats)
 add_bats_tests(evict.bats)
 add_bats_tests(http.bats)
 add_bats_tests(prefetch.bats)
+add_bats_tests(ossstats.bats)
 add_bats_tests(purge.bats)
 add_bats_tests(restart.bats)
 add_bats_tests(spaces.bats)
 
 # The purge runs each 60 s, and the test must wait for it.
 set_tests_properties(end-to-end.cache.purge PROPERTIES TIMEOUT 600 LABELS slow)
+set_tests_properties(end-to-end.cache.ossstats PROPERTIES TIMEOUT 600 LABELS slow)

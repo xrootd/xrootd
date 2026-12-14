@@ -73,8 +73,8 @@ static  char *Load_Server(XrdOucErrInfo *erp, const char *Parms);
 
         XrdSecProtocolsss(const char *hname, XrdNetAddrInfo &endPoint)
                          : XrdSecProtocol("sss"),
-                           keyTab(0), Crypto(0), idBuff(0), dataOpts(0),
-                           Sequence(0), v2EndPnt(false)
+                           keyTab(0), ownKT(false), Crypto(0), idBuff(0),
+                           dataOpts(0), Sequence(0), v2EndPnt(false)
                          {urName = strdup(hname); setIP(endPoint);}
 
 struct Crypto {const char *cName; char cType;};
@@ -113,8 +113,10 @@ static bool           isMapped;
 static bool           ktFixed;
        XrdNetAddrInfo *epAddr;
 
-static XrdSecsssKT   *ktObject;  // Both:   Default Key Table object
+static XrdSecsssKT   *ktObject;  // Client: Default Key Table object
+static XrdSecsssKT   *srvKT;     // Server: Key Table of Load_Server()
        XrdSecsssKT   *keyTab;    // Both:   Active  Key Table
+       bool           ownKT;     // Client: keyTab belongs to this object
 
 static XrdCryptoLite *CryptObj;  // Both:   Default Cryptogrophy object
        XrdCryptoLite *Crypto;    // Both:   Active  Cryptogrophy object

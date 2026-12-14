@@ -184,7 +184,7 @@
 /*     int           erase(const char *s, int from = 0, int to = -1)          */
 /*      - erase occurences of string s within position 'from' and position    */
 /*        'to' (inclusive), e.g if stored string is "aabbccefccddgg", then    */
-/*        erase("cc",0,9) will result in string "aabbefccddgg".               */
+/*        erase("cc",0,8) will result in string "aabbefccddgg".               */
 /*     int           erase(XrdOucString s, int from = 0, int to = -1)         */
 /*      - erase occurences of s.c_str() within position 'from' and position   */
 /*        'to' (inclusive).                                                   */

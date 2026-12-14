@@ -43,6 +43,7 @@ XrdSutBuckList::XrdSutBuckList(XrdSutBucket *b)
 
    previous = current = begin = end = 0;
    size = 0; 
+   nextIsBegin = false;
 
    if (b) {
       XrdSutBuckListNode *f = new XrdSutBuckListNode(b,0);
@@ -118,7 +119,9 @@ void XrdSutBuckList::Remove(XrdSutBucket *b)
    XrdSutBuckListNode *curr = current;
    XrdSutBuckListNode *prev = previous;
 
-   if (!curr || curr->Buck() != b || (prev && curr != prev->Next())) {
+   // Use the position of the iteration only if it is consistent
+   if (!curr || curr->Buck() != b ||
+       (prev ? curr != prev->Next() : curr != begin)) {
       // We need first to find the address
       curr = begin;
       prev = 0;
@@ -134,19 +137,25 @@ void XrdSutBuckList::Remove(XrdSutBucket *b)
       return;
 
    // Now we have all the information to remove
-   if (prev) {
-      current  = curr->Next();
-      prev->SetNext(current);
-      previous = curr;
-   } else if (curr == begin) {
-      // First buffer
-      current  = curr->Next();
-      begin = current;
-      previous = 0;
+   if (prev)
+      prev->SetNext(curr->Next());
+   else
+      begin = curr->Next();
+   if (curr == end)
+      end = prev;
+
+   // Keep the position of the iteration: after a removal of the current
+   // node, the next call of Next() gives the node after the removed one
+   if (curr == current) {
+      current = prev;
+      previous = 0;  // Not known: a removal of current searches again
+      nextIsBegin = !prev;
+   } else if (curr == previous) {
+      previous = prev;
    }
 
    // Cleanup and update size
-   delete curr;      
+   delete curr;
    size--;
 }
 
@@ -155,6 +164,7 @@ XrdSutBucket *XrdSutBuckList::Begin()
 { 
    // Iterator functionality: init
 
+   nextIsBegin = false;
    previous = 0;
    current = begin;
    if (current)
@@ -166,6 +176,14 @@ XrdSutBucket *XrdSutBuckList::Begin()
 XrdSutBucket *XrdSutBuckList::Next()
 { 
    // Iterator functionality: get next
+
+   // The first node was removed during the iteration
+   if (nextIsBegin) {
+      nextIsBegin = false;
+      previous = 0;
+      current = begin;
+      return current ? current->Buck() : (XrdSutBucket *)0;
+   }
 
    previous = current;
    if (current) {

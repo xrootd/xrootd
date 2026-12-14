@@ -123,3 +123,28 @@ request() {
     https -H "Authorization: Bearer $token" -X MKCOL "$SERVER_HTTPS/rw/newdir$N/"
     run -0 test -d "$SERVER_DATA/rw/newdir$N"
 }
+
+# reuse <token> <first> <second>: a PUT of the first path with the macaroon,
+# then a PUT of the second path without a macaroon, on one keep-alive
+# connection and without a client certificate. Print the status of each
+# request and, for the second one, the number of new connections, which is 0
+# when curl reused the connection.
+reuse() {
+    curl --silent --http1.1 --cacert "$CREDENTIALS/ca.pem" \
+        -o /dev/null -w 'first=%{http_code}\n' \
+        -H "Authorization: Bearer $1" -T upload.txt "$SERVER_HTTPS$2" \
+        --next --http1.1 --cacert "$CREDENTIALS/ca.pem" \
+        -o /dev/null -w 'second=%{http_code} connects=%{num_connects}\n' \
+        -T upload.txt "$SERVER_HTTPS$3"
+}
+
+# The macaroon has the name "client" of its issuer, which the authorization
+# database allows to write in /rw. A request without a macaroon is anonymous.
+@test "an upload without a macaroon does not get the name of an earlier macaroon" {
+    local token
+    token=$(macaroon /rw '"activity:MANAGE,UPLOAD"')
+    run -0 reuse "$token" "/rw/first$N.txt" "/rw/second$N.txt"
+    assert_line 'first=201'
+    assert_line 'second=403 connects=0'
+    run ! test -e "$SERVER_DATA/rw/second$N.txt"
+}

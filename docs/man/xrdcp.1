@@ -134,7 +134,10 @@ retry failed copy-jobs.
 \fB--server\fR
 .RS 5
 runs as if in a server environment. Used only for server-side
-third party copy support.
+third party copy support. It also sets the restricted mode of the client
+(see \fBXRD_RESTRICTEDMODE\fR). The server runs the copy program with
+\fBXRD_RESTRICTEDMODE=1\fR in its environment, which also stops the
+client plug-ins.
 
 .RE
 \fB-s\fR | \fB--silent\fR
@@ -541,6 +544,25 @@ A custom location containing client plug-in config files.
 XRD_PLUGIN
 .RS 5
 A default client plug-in to be used.
+.RE
+
+XRD_RESTRICTEDMODE
+.RS 5
+Set to 1 for a client which a server runs for a remote user, for example
+the copy program of a third-party copy. The server sets it. The client then
+loads no plug-ins and no monitoring library, uses only the built-in checksums
+(adler32, crc32, crc32c and md5), and does not read local metalink files. It
+follows only redirects to root, xroot, roots and xroots URLs, but not to the
+host \fBlocalfile\fR, also for the replicas of a metalink. It does not
+connect to a local address: a loopback,
+link-local or unspecified address. Disabled by default.
+.RE
+
+XRD_RESTRICTEDALLOWLOCAL
+.RS 5
+Set to 1 to let a client in the restricted mode connect to local addresses.
+The server sets it when its configuration has \fBtpc.allow local\fR.
+Disabled by default.
 .RE
 
 XRD_CPINITTIMEOUT (-DICPInitTimeout)

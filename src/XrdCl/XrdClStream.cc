@@ -29,6 +29,7 @@
 #include "XrdCl/XrdClLog.hh"
 #include "XrdCl/XrdClMessage.hh"
 #include "XrdCl/XrdClDefaultEnv.hh"
+#include "XrdCl/XrdClRestricted.hh"
 #include "XrdCl/XrdClUtils.hh"
 #include "XrdCl/XrdClOutQueue.hh"
 #include "XrdCl/XrdClMonitor.hh"
@@ -474,6 +475,30 @@ namespace XrdCl
         std::copy( addrresses.begin(), addrresses.end(), std::back_inserter( tmp ) );
         // and keep the result
         pAddresses.swap( tmp );
+      }
+    }
+
+    //--------------------------------------------------------------------------
+    // In the restricted mode, do not connect to the local host. Check the
+    // resolved addresses, because many host names resolve to a local address.
+    //--------------------------------------------------------------------------
+    if( Restricted::RefusesLocal() )
+    {
+      size_t count = pAddresses.size();
+      pAddresses.erase( std::remove_if( pAddresses.begin(), pAddresses.end(),
+                                        Restricted::IsLocalAddress ),
+                        pAddresses.end() );
+      if( pAddresses.size() != count )
+        log->Error( PostMasterMsg, "[%s] Restricted mode: refused %zu local "
+                    "address(es)", pStreamName.c_str(),
+                    count - pAddresses.size() );
+
+      if( pAddresses.empty() )
+      {
+        pLastStreamError = now;
+        pLastFatalError  = XRootDStatus( stFatal, errInvalidAddr, 0,
+                                         "local address refused in restricted mode" );
+        return pLastFatalError;
       }
     }
 

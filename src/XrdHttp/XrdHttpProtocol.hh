@@ -144,6 +144,17 @@ public:
 
 private:
 
+  /// Process one request, or one step of it. Process() calls it again while
+  /// requests which the client pipelined wait in the buffer.
+  int ProcessRequest(XrdLink *lp);
+
+  /// The number of bytes which the TLS layer has, but did not give to us yet
+  int TLSPending();
+  /// True if the buffer or the TLS layer has data from the client
+  bool InputPending();
+  /// True if the parser cannot skip the rest of the body of the current
+  /// request, thus the connection must close after the response
+  bool CannotSkipBody();
 
   /// The resume function
   int (XrdHttpProtocol::*Resume)();
@@ -181,9 +192,13 @@ private:
   // @return 0 if successful, otherwise !0
   int HandleGridMap(XrdLink* lp, const char * eechash);
 
-  /// Get up to blen bytes from the connection. Put them into mybuff.
-  /// This primitive, for the way it is used, is not supposed to block
-  int getDataOneShot(int blen, bool wait=false);
+  /// Get up to blen bytes from the connection, and put them into the buffer.
+  /// Over plain HTTP without wait, it reads once, and blocks until the socket
+  /// has data: call it only after an event of the socket. With wait, it waits
+  /// up to waitms ms for data. Over TLS, the socket reads of one SSL_read()
+  /// wait up to waitms ms in total, and each stall at most the receive
+  /// timeout of the socket.
+  int getDataOneShot(int blen, bool wait=false, int waitms=readWait);
 
   /// Create a new BIO object from an XrdLink.  Returns NULL on failure.
   static BIO *CreateBIO(XrdLink *lp);
@@ -269,15 +284,16 @@ private:
   // Tells if an ext handler with the given name has already been loaded
   static bool ExtHandlerLoaded(const char *handlername);
   
-  /// Circular Buffer used to read the request
+  /// Buffer used to read the request
   XrdBuffer *myBuff;
-  /// The circular pointers
+  /// The data in the buffer, which is always contiguous: a read first moves it
+  /// to the start of the buffer, thus a pointer and a length describe it.
   char *myBuffStart, *myBuffEnd;
   
   /// A nice var to hold the current header line
   XrdOucString tmpline;
   
-  /// How many bytes still fit into the buffer in a contiguous way
+  /// How many bytes still fit into the buffer after the data
   int BuffAvailable();
   /// How many bytes in the buffer
   int BuffUsed();
@@ -318,9 +334,29 @@ private:
 
   /// Indicates whether we've attempted to send app info.
   bool DoneSetInfo;
+
+  /// Process() asked the bridge to call it again, for a pipelined request
+  bool pipelineRecall;
+
+  /// A final response had "Connection: Close". The link closes when the
+  /// request ends, and no next request runs (RFC 9112 section 9.6).
+  bool closeAfterResponse;
   
   /// Tells that we are just waiting to have N bytes in the buffer
   long ResumeBytes;
+
+  /// The bytes of the body of the last request which its method did not read.
+  /// The parser skips them before the next request line.
+  long long bodyLeft;
+
+  /// The server sent 100 Continue for the current request
+  bool continueSent;
+
+  /// The empty lines before the request line of the next request
+  int emptyLines;
+
+  /// The size of the request line and of the header lines of the request
+  long long headerBytes;
   
   /// Private SSL context
   SSL *ssl;
@@ -393,6 +429,12 @@ protected:
 
   /// Timeout for reading data
   static int readWait;
+
+  /// The number of empty lines which the parser ignores before a request line
+  static constexpr int maxEmptyLines = 10;
+
+  /// The largest size of the request line and the header lines of a request
+  static constexpr long long maxHeaderBytes = 64 * 1024;
 
   /// Our port
   static int Port;
