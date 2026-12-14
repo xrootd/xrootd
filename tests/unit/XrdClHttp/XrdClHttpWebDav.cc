@@ -187,3 +187,30 @@ TEST(WebDavParserTest, RequiresBothQuotaProperties)
         "<d:quota-used-bytes>17</d:quota-used-bytes>"
         "</d:prop></d:propstat></d:response>", quota));
 }
+
+TEST(WebDavParserTest, CombinesQuotaGroupsAndIgnoresUnrelatedProperties)
+{
+    XrdClHttp::WebDavQuota quota;
+    ASSERT_TRUE(ParseResponseQuota(
+        "<d:response xmlns:d=\"DAV:\">"
+        "<d:propstat><d:prop><d:displayname>data</d:displayname>"
+        "<d:quota-used-bytes>17</d:quota-used-bytes></d:prop>"
+        "<d:status>HTTP/1.1 200 OK</d:status></d:propstat>"
+        "<d:propstat><d:prop><d:quota-available-bytes>83</d:quota-available-bytes>"
+        "</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>"
+        "</d:response>", quota));
+
+    EXPECT_EQ(quota.m_used, 17);
+    EXPECT_EQ(quota.m_available, 83);
+}
+
+TEST(WebDavParserTest, RejectsInvalidQuotaValues)
+{
+    XrdClHttp::WebDavQuota quota;
+    EXPECT_FALSE(ParseResponseQuota(
+        "<d:response xmlns:d=\"DAV:\"><d:propstat>"
+        "<d:status>HTTP/1.1 200 OK</d:status><d:prop>"
+        "<d:quota-used-bytes>17</d:quota-used-bytes>"
+        "<d:quota-available-bytes>83 bytes</d:quota-available-bytes>"
+        "</d:prop></d:propstat></d:response>", quota));
+}

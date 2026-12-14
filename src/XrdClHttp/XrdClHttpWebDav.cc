@@ -140,30 +140,32 @@ bool
 XrdClHttp::ParseWebDavResponseQuota(TiXmlElement *response, WebDavQuota &quota)
 {
     if (!response) return false;
-    for (auto propstat = response->FirstChildElement(); propstat != nullptr;
-         propstat = propstat->NextSiblingElement()) {
-        auto prop = SuccessfulProperties(propstat);
+
+    bool has_available = false;
+    bool has_used = false;
+    WebDavQuota parsed;
+    for (auto group = response->FirstChildElement(); group != nullptr;
+         group = group->NextSiblingElement()) {
+        auto prop = SuccessfulProperties(group);
         if (!prop) continue;
-        bool has_available = false;
-        bool has_used = false;
         for (auto child = prop->FirstChildElement(); child != nullptr;
              child = child->NextSiblingElement()) {
+            bool available = WebDavElementNameEquals(child, "quota-available-bytes");
+            if (!available && !WebDavElementNameEquals(child, "quota-used-bytes"))
+                continue;
+
             auto text = child->GetText();
-            if (!text) continue;
+            if (!text) return false;
             auto value = trim_view(text);
-            uint64_t parsed = 0;
-            auto result = std::from_chars(value.data(), value.data() + value.size(), parsed);
-            if (result.ec != std::errc() || result.ptr != value.data() + value.size())
-                return false;
-            if (WebDavElementNameEquals(child, "quota-available-bytes")) {
-                quota.m_available = parsed;
-                has_available = true;
-            } else if (WebDavElementNameEquals(child, "quota-used-bytes")) {
-                quota.m_used = parsed;
-                has_used = true;
-            }
+            auto &bytes = available ? parsed.m_available : parsed.m_used;
+            auto end = value.data() + value.size();
+            auto result = std::from_chars(value.data(), end, bytes);
+            if (result.ec != std::errc() || result.ptr != end) return false;
+            if (available) has_available = true;
+            else has_used = true;
         }
-        if (has_available && has_used) return true;
     }
-    return false;
+    if (!has_available || !has_used) return false;
+    quota = parsed;
+    return true;
 }

@@ -49,7 +49,7 @@ bool WebDavElementNameEquals(const TiXmlElement *element,
 bool ParseWebDavResponseProperties(TiXmlElement *response,
                                    WebDavProperties &properties);
 
-// Parse RFC 4331 quota properties from a successful WebDAV propstat.
+// Combine RFC 4331 quota properties from successful WebDAV propstats.
 bool ParseWebDavResponseQuota(TiXmlElement *response, WebDavQuota &quota);
 
 }
