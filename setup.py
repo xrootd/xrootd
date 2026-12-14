@@ -38,10 +38,9 @@ def get_version():
         from datetime import date
         version = '5.9-rc' + date.today().strftime("%Y%m%d")
 
+    tag = version
     if version.startswith('v'):
         version = version[1:]
-
-    tag = 'v' + version
 
     # Sanitize version to conform to PEP 440
     # https://www.python.org/dev/peps/pep-0440
