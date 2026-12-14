@@ -1,6 +1,7 @@
 add_unit_tests(
   SOURCES
     XrdClEnv.cc
+    XrdClFileSystem.cc
     XrdClJobManager.cc
     XrdClLocalFileHandler.cc
     XrdClPlugInManager.cc
