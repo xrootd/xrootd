@@ -5,15 +5,24 @@ on:
     branches:
       - '**'
     paths:
+      - CMakeLists.txt
+      - 'cmake/**'
+      - 'src/**'
+      - MANIFEST.in
       - setup.py
       - pyproject.toml
       - 'python/**'
       - .github/workflows/python.yml
   pull_request:
     paths:
+      - CMakeLists.txt
+      - 'cmake/**'
+      - 'src/**'
+      - MANIFEST.in
       - setup.py
       - pyproject.toml
       - 'python/**'
+      - .github/workflows/python.yml
   workflow_dispatch:
   release:
     types:
@@ -26,6 +35,8 @@ concurrency:
 jobs:
   sdist:
     name: Source distribution
+    outputs:
+      versions: ${{ steps.matrix.outputs.versions }}
     runs-on: ubuntu-latest
 
     permissions:
@@ -37,6 +48,22 @@ jobs:
       with:
         fetch-depth: 0
         fetch-tags: true
+
+    - name: Select wheel test versions
+      id: matrix
+      env:
+        BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+      run: |
+        # Test all platforms with one interpreter for native-only changes.
+        # Releases, manual runs and unavailable bases use the full matrix.
+        versions='["3.9", "3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]'
+        if [ -n "$BASE" ] && git rev-parse --verify --quiet "$BASE^{commit}" >/dev/null &&
+           git diff --quiet "$BASE" HEAD -- python cmake CMakeLists.txt \
+             ':(glob)src/**/CMakeLists.txt' setup.py pyproject.toml MANIFEST.in \
+             .github/workflows/python.yml; then
+          versions='["3.13"]'
+        fi
+        echo "versions=$versions" >> "$GITHUB_OUTPUT"
 
     - name: Set up Python
       uses: actions/setup-python@v7
@@ -71,7 +98,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [ "3.9", "3.10", "3.11", "3.12", "3.13", "3.14", "3.15" ]
+        version: ${{ fromJSON(needs.sdist.outputs.versions) }}
         platform:
           - arch: arm64
             runs_on: ubuntu-26.04-arm
@@ -87,7 +114,10 @@ jobs:
 
     steps:
     - name: Install dependencies
-      run: dnf install -y git krb5-devel libuuid-devel openssl-devel
+      run: dnf install -y git krb5-devel libuuid-devel openssl-devel libcurl-devel
+
+    - name: Install wheel test build dependencies
+      run: ${PYTHON} -m pip install 'setuptools>=61' wheel
 
     - name: Download source distribution
       uses: actions/download-artifact@v7
@@ -103,6 +133,9 @@ jobs:
     - name: Install binary wheel
       run: ${PYTHON} -m pip install wheelhouse/*.whl
 
+    - name: Extract wheel integration test
+      run: tar -xf ./*.tar.gz
+
     - name: Run post-installation tests
       run: |
         command -v ${PYTHON} && ${PYTHON} --version
@@ -111,6 +144,7 @@ jobs:
         ${PYTHON} -c 'import pyxrootd; print(pyxrootd)'
         ${PYTHON} -c 'from XRootD import client; help(client)'
         ${PYTHON} -c 'from XRootD import client; print(client.FileSystem("root://localhost"))'
+        ${PYTHON} xrootd-*/python/tests/check_wheel.py wheelhouse/*.whl
 
     - name: Upload Artifacts
       uses: actions/upload-artifact@v7
@@ -130,7 +164,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        version: [ "3.9", "3.10", "3.11", "3.12", "3.13", "3.14", "3.15" ]
+        version: ${{ fromJSON(needs.sdist.outputs.versions) }}
         platform:
           - arch: arm64
             runs_on: macos-15
@@ -159,7 +193,7 @@ jobs:
       run: brew install nlohmann-json
 
     - name: Install Python build dependencies
-      run: python -m pip install build delocate
+      run: python -m pip install build delocate 'setuptools>=61' wheel
 
     - name: Download source distribution
       uses: actions/download-artifact@v7
@@ -175,6 +209,9 @@ jobs:
     - name: Install binary wheel
       run: python -m pip install wheelhouse/*.whl
 
+    - name: Extract wheel integration test
+      run: tar -xf ./*.tar.gz
+
     - name: Run post-installation tests
       run: |
         command -v python && python --version
@@ -183,6 +220,7 @@ jobs:
         python -c 'import pyxrootd; print(pyxrootd)'
         python -c 'from XRootD import client; help(client)'
         python -c 'from XRootD import client; print(client.FileSystem("root://localhost"))'
+        python xrootd-*/python/tests/check_wheel.py wheelhouse/*.whl
 
     - name: Upload Artifacts
       uses: actions/upload-artifact@v7

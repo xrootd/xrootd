@@ -99,103 +99,62 @@ than the one in the ``python`` subdirectory::
   Installing collected packages: xrootd
   Successfully installed xrootd-5.6
 
-In this case, the structure is a bit different than before::
+The full wheel installs the Python bindings and the native client libraries
+together in ``pyxrootd``. Shared libraries are stored once under their runtime
+names. The directory also contains the native executables and the plugins
+for authentication, checksums, HTTP, S3, proxying and recording.
 
-  xrootd $ tree install/
-  install/
-  |-- XRootD
-  |   |-- __init__.py
-  |   |-- __pycache__
-  |   |   |-- __init__.cpython-311.pyc
-  |   |-- client
-  |       |-- __init__.py
-  |       |-- __pycache__
-  |       |   |-- __init__.cpython-311.pyc
-  |       |   |-- _version.cpython-311.pyc
-  |       |   |-- copyprocess.cpython-311.pyc
-  |       |   |-- env.cpython-311.pyc
-  |       |   |-- file.cpython-311.pyc
-  |       |   |-- filesystem.cpython-311.pyc
-  |       |   |-- finalize.cpython-311.pyc
-  |       |   |-- flags.cpython-311.pyc
-  |       |   |-- glob_funcs.cpython-311.pyc
-  |       |   |-- responses.cpython-311.pyc
-  |       |   |-- url.cpython-311.pyc
-  |       |   |-- utils.cpython-311.pyc
-  |       |-- _version.py
-  |       |-- copyprocess.py
-  |       |-- env.py
-  |       |-- file.py
-  |       |-- filesystem.py
-  |       |-- finalize.py
-  |       |-- flags.py
-  |       |-- glob_funcs.py
-  |       |-- responses.py
-  |       |-- url.py
-  |       |-- utils.py
-  |-- pyxrootd
-  |   |-- __init__.py
-  |   |-- __pycache__
-  |   |   |-- __init__.cpython-311.pyc
-  |   |-- client.cpython-311-x86_64-linux-gnu.so
-  |   |-- libXrdAppUtils.so
-  |   |-- libXrdAppUtils.so.2
-  |   |-- libXrdAppUtils.so.2.0.0
-  |   |-- libXrdCl.so
-  |   |-- libXrdCl.so.3
-  |   |-- libXrdCl.so.3.0.0
-  |   |-- libXrdClHttp-5.so
-  |   |-- libXrdClProxyPlugin-5.so
-  |   |-- libXrdClRecorder-5.so
-  |   |-- libXrdCrypto.so
-  |   |-- libXrdCrypto.so.2
-  |   |-- libXrdCrypto.so.2.0.0
-  |   |-- libXrdCryptoLite.so
-  |   |-- libXrdCryptoLite.so.2
-  |   |-- libXrdCryptoLite.so.2.0.0
-  |   |-- libXrdCryptossl-5.so
-  |   |-- libXrdPosix.so
-  |   |-- libXrdPosix.so.3
-  |   |-- libXrdPosix.so.3.0.0
-  |   |-- libXrdPosixPreload.so
-  |   |-- libXrdPosixPreload.so.2
-  |   |-- libXrdPosixPreload.so.2.0.0
-  |   |-- libXrdSec-5.so
-  |   |-- libXrdSecProt-5.so
-  |   |-- libXrdSecgsi-5.so
-  |   |-- libXrdSecgsiAUTHZVO-5.so
-  |   |-- libXrdSecgsiGMAPDN-5.so
-  |   |-- libXrdSeckrb5-5.so
-  |   |-- libXrdSecpwd-5.so
-  |   |-- libXrdSecsss-5.so
-  |   |-- libXrdSecunix-5.so
-  |   |-- libXrdSecztn-5.so
-  |   |-- libXrdUtils.so
-  |   |-- libXrdUtils.so.3
-  |   |-- libXrdUtils.so.3.0.0
-  |   |-- libXrdXml.so
-  |   |-- libXrdXml.so.3
-  |   |-- libXrdXml.so.3.0.0
-  |-- xrootd-5.6.dist-info
-      |-- COPYING
-      |-- COPYING.BSD
-      |-- COPYING.LGPL
-      |-- INSTALLER
-      |-- LICENSE
-      |-- METADATA
-      |-- RECORD
-      |-- REQUESTED
-      |-- WHEEL
-      |-- direct_url.json
-      |-- top_level.txt
+Installing via ``pip install xrootd`` also provides the client
+commands. The commands ``xrdfs``, ``xrdcp`` and its alias ``xrdcopy`` are installed
+in the same scripts directory as other Python console commands, for example
+``.venv/bin`` in a virtual environment. They execute the bundled native programs
+and use the matching client libraries and authentication plugins. No system
+XRootD installation is needed::
 
-  8 directories, 78 files
+  $ python3 -m venv .venv
+  $ .venv/bin/python -m pip install xrootd
+  $ .venv/bin/xrdfs --help
+  $ .venv/bin/xrdcp --help
 
-As can be seen above, now all client libraries have been installed alongside the
-C++ Python bindings library (``client.cpython-311-x86_64-linux-gnu.so``). When
-installing via ``pip`` by simply calling ``pip install xrootd``, the package that
-gets installed is in this mode which includes the libraries. However, command
-line tools are not included.
+A downstream package such as GFAL can declare ``xrootd`` in its
+``pyproject.toml`` runtime dependencies. Installing that package then installs
+both the bindings and these commands; no separate client package or optional
+extra is needed. Select a release or wheel containing this packaging change,
+since older published wheels contain only the bindings and libraries::
+
+  [project]
+  name = "example-client"
+  version = "0.1.0"
+  dependencies = ["xrootd"]
+
+The full source-distribution build and the main CMake wheel build package the
+same native command set. The bindings-only build from the ``python/`` directory,
+or a CMake build with ``XRDCL_LIB_ONLY=ON``, continues to use an external XRootD
+installation and does not install commands.
+
+The default CMake build produces a bindings-only wheel in ``python/dist``.
+CMake, Debian and RPM install this wheel so pip never takes ownership of
+native executables. To build the full wheel with the same compiled extension,
+run ``cmake --build build --target PyXRootDClientWheel``. The result is in
+``build/python/client-wheel/dist``.
+
+Full PyPI builds require libcurl and its development headers for the HTTP
+plugin, together with the dependencies described in INSTALL.md_. PyPI builds
+omit optional readline support. Published Linux and macOS wheels are repaired
+with ``auditwheel`` and ``delocate`` respectively to include required external
+libraries; locally built, unrepaired wheels may still need the non-XRootD
+libraries from the build environment. The supported platforms and Python
+versions are those in the Python wheel CI matrix. Windows wheels are not
+provided.
+
+The commands select the bundled HTTP plugin configuration unless
+``XRD_PLUGINCONFDIR`` is set. Native user and system plugin directories are
+still read, with the selected directory taking priority. An explicit
+``XRD_PLUGIN`` selects the default plugin instead. Native authentication
+settings, including bearer tokens and X.509 credentials, continue to work as
+usual. Importing the Python bindings does not change these settings. To use
+the bundled HTTP configuration from Python, set ``XRD_PLUGINCONFDIR`` to the
+installed ``pyxrootd`` directory before importing the bindings.
 
 Binary wheels are supported as well. They can be built using the ``wheel``
 subcommand instead of ``install``::

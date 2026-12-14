@@ -293,7 +293,7 @@ jobs:
     - name: Install development tools
       run: |
         sudo apt update -qq
-        sudo apt install -y build-essential devscripts equivs gdb git
+        sudo apt install -y build-essential devscripts equivs gdb git python3-venv
 
     - name: Clone repository
       uses: actions/checkout@v7
@@ -308,6 +308,11 @@ jobs:
 
     - name: Build and Test with CTest
       run: env CC=${CC} CXX=${CC/g*/g++} ctest -VV -S test.cmake
+
+    - name: Check CMake wheel in a fresh virtual environment
+      run: |
+        cmake --build build --target PyXRootDClientWheel
+        python3 python/tests/check_wheel.py build/python/client-wheel/dist/*.whl
 
     - name: Install with CMake
       run: sudo cmake --install build
@@ -325,7 +330,6 @@ jobs:
 
     - name: Build Python bindings standalone against installed XRootD
       run: |
-        sudo apt install -y python3-venv
         python3 -m venv /tmp/standalone
         /tmp/standalone/bin/pip install --verbose ./python
         /tmp/standalone/bin/python -c \
@@ -355,6 +359,11 @@ jobs:
 
     - name: Build and Test with CTest
       run: ctest -VV -S test.cmake
+
+    - name: Check CMake wheel in a fresh virtual environment
+      run: |
+        cmake --build build --target PyXRootDClientWheel
+        python3 python/tests/check_wheel.py build/python/client-wheel/dist/*.whl
 
     - name: Install with CMake
       run: sudo cmake --install build
