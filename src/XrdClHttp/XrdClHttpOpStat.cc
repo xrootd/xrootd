@@ -24,6 +24,8 @@
 
 #include <XrdCl/XrdClLog.hh>
 
+#include <ctime>
+
 #include <tinyxml.h>
 
 using namespace XrdClHttp;
@@ -200,15 +202,19 @@ CurlStatOp::SuccessImpl(bool returnObj)
             m_logger->Debug(kLogXrdClHttp, "Successful stat operation on %s (size %lld)", m_url.c_str(), static_cast<long long>(size));
         }
 
+        time_t mtime = m_is_propfind ? m_modtime : m_headers.GetModTime();
+        if (mtime < 0) {
+            mtime = time(NULL);
+        }
         XrdCl::StatInfo *stat_info;
         if (m_response_info){
             auto info = new XrdClHttp::StatResponse("nobody", size,
-            XrdCl::StatInfo::Flags::IsReadable | (isdir ? XrdCl::StatInfo::Flags::IsDir : 0), time(NULL));
+            XrdCl::StatInfo::Flags::IsReadable | (isdir ? XrdCl::StatInfo::Flags::IsDir : 0), mtime);
             info->SetResponseInfo(MoveResponseInfo());
             stat_info = info;
         } else {
             stat_info = new XrdCl::StatInfo("nobody", size,
-            XrdCl::StatInfo::Flags::IsReadable | (isdir ? XrdCl::StatInfo::Flags::IsDir : 0), time(NULL));
+            XrdCl::StatInfo::Flags::IsReadable | (isdir ? XrdCl::StatInfo::Flags::IsDir : 0), mtime);
         }
         obj = new XrdCl::AnyObject();
         obj->Set(stat_info);
