@@ -102,6 +102,9 @@ bool ReadProperties(TiXmlElement *prop, WebDavProperties &properties)
                 return false;
             }
             properties.m_last_modified = timegm(&parsed_time);
+        } else if (WebDavElementNameEquals(child, "href")) {
+            // Only the response's direct href can name a directory entry.
+            return false;
         } else if (WebDavElementNameEquals(child, "executable")) {
             auto executable = child->GetText();
             if (!executable) return false;

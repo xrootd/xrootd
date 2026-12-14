@@ -129,6 +129,17 @@ TEST(WebDavParserTest, RejectsPropertiesWithAWhitespaceOnlyStatus)
         "</d:propstat></d:response>", properties));
 }
 
+TEST(WebDavParserTest, RejectsAnHrefInsideProperties)
+{
+    XrdClHttp::WebDavProperties properties;
+    EXPECT_FALSE(ParseResponseProperties(
+        "<d:response xmlns:d=\"DAV:\"><d:href>/dir/file</d:href>"
+        "<d:propstat><d:prop><d:getcontentlength>123</d:getcontentlength>"
+        "<d:href>/dir/other</d:href></d:prop>"
+        "<d:status>HTTP/1.1 200 OK</d:status></d:propstat>"
+        "</d:response>", properties));
+}
+
 TEST(WebDavParserTest, RequiresSuccessfulPropstatEntry)
 {
     XrdClHttp::WebDavProperties properties;
