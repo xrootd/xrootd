@@ -179,6 +179,46 @@ TEST(FactoryTest, GenerateHttpUrlBuildsUrlsForVirtualAndPathStyles) {
     ASSERT_FALSE(Factory::GenerateHttpUrl(s3_url, https_url, &obj).IsOK());
 }
 
+namespace {
+
+// Sets the URL style, the endpoint and the region of the factory, and gives
+// them their initial values again at the end of a test
+class UrlSettings {
+public:
+    UrlSettings(const std::string &style, const std::string &endpoint, const std::string &region) {
+        Factory::SetUrlStyle(style);
+        Factory::SetEndpoint(endpoint);
+        Factory::SetRegion(region);
+    }
+
+    ~UrlSettings() {
+        Factory::SetUrlStyle("path");
+        Factory::SetEndpoint("");
+        Factory::SetRegion("");
+    }
+};
+
+}
+
+TEST(FactoryTest, GenerateHttpUrlRejectsAnUnknownUrlStyleWithAConfigError) {
+    UrlSettings settings("fooo", "s3.amazonaws.com", "us-east-1");
+
+    std::string https_url;
+    auto st = Factory::GenerateHttpUrl("s3://bucket/key", https_url, nullptr);
+    EXPECT_FALSE(st.IsOK());
+    EXPECT_EQ(st.code, XrdCl::errConfig);
+    EXPECT_EQ(st.GetErrorMessage(), "Invalid S3 URL style 'fooo'; expected 'path' or 'virtual'");
+}
+
+TEST(FactoryTest, GenerateHttpUrlLeavesAnEmptyRegionOutOfAVirtualHost) {
+    UrlSettings settings("virtual", "s3.amazonaws.com", "");
+
+    std::string https_url;
+    auto st = Factory::GenerateHttpUrl("s3://bucket-name/path/to/object", https_url, nullptr);
+    ASSERT_TRUE(st.IsOK()) << st.ToStr();
+    EXPECT_EQ(https_url, "https://bucket-name.s3.amazonaws.com/path/to/object");
+}
+
 TEST(FactoryTest, GetBucketFromHttpsUrlFindsTheBucketInBothUrlStyles) {
     std::string bucket_name;
     Factory::SetEndpoint("s3.amazonaws.com");

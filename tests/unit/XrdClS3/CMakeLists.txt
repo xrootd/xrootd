@@ -11,3 +11,12 @@ add_unit_tests(
   LIBRARIES
     XrdClS3Obj
 )
+
+# The factory reads the settings of the plug-in files only once in a process,
+# thus the tests of these settings have their own executable
+add_unit_tests(pluginconfig
+  SOURCES
+    XrdClS3FactoryPluginConfig.cc
+  LIBRARIES
+    XrdClS3Obj
+)
