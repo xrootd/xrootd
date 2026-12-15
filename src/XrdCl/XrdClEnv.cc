@@ -16,8 +16,6 @@
 // along with XRootD.  If not, see <http://www.gnu.org/licenses/>.
 //------------------------------------------------------------------------------
 
-#include <cerrno>
-#include <climits>
 #include <cstdlib>
 #include <algorithm>
 
@@ -122,13 +120,9 @@ namespace XrdCl
       const auto strValue = GetPluginConfigValue( *pluginConfig, key );
       if( !strValue.empty() )
       {
-        errno = 0;
-        char *endPtr = nullptr;
-        const long parsed = strtol( strValue.c_str(), &endPtr, 0 );
-        if( errno != ERANGE && endPtr && *endPtr == '\0' &&
-            parsed >= INT_MIN && parsed <= INT_MAX )
+        int intValue = 0;
+        if( Utils::ToInt( strValue, intValue ) )
         {
-          const int intValue = static_cast<int>( parsed );
           PutInt( key, intValue );
           value = intValue;
           return true;
@@ -136,8 +130,9 @@ namespace XrdCl
 
         Log *log = DefaultEnv::GetLog();
         log->Error( UtilityMsg,
-                    "Env: Unable to import %s as %s: %s is not a proper integer",
-                    strValue.c_str(), key.c_str(), strValue.c_str() );
+                    "Env: Unable to set %s from the plug-in file: %s is not "
+                    "an integer in the range of int", key.c_str(),
+                    strValue.c_str() );
       }
     }
 
