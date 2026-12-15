@@ -678,11 +678,14 @@ By default set to 0 (disabled);
 XRD_CLCONFDIR
 .RS 5
 User defined directory with config files (*.conf).
+The files are read in alphabetic order, and a later file supersedes an earlier
+one. The files supersede XRD_CLCONFFILE.
 .RE
 
 XRD_CLCONFFILE
 .RS 5
 User defined config file.
+It supersedes ~/.xrootd/client.conf, which supersedes /etc/xrootd/client.conf.
 .RE
 
 XRD_CPRETRY

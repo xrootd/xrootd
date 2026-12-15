@@ -168,13 +168,17 @@ namespace XrdCl
                                          const std::string        &path );
 
       //------------------------------------------------------------------------
-      //! Process a config file and return key-value pairs
+      //! Process a config file and add its key-value pairs to @a config.
+      //! A key of the file replaces the same key of @a config, thus a later
+      //! file supersedes an earlier one. On an error, @a config does not
+      //! change.
       //------------------------------------------------------------------------
       static Status ProcessConfig( std::map<std::string, std::string> &config,
                                    const std::string                  &file );
 
       //------------------------------------------------------------------------
-      //! Process a config directory and return key-value pairs
+      //! Process the *.conf files of a directory in alphabetic order, and add
+      //! their key-value pairs to @a config, as ProcessConfig does
       //------------------------------------------------------------------------
       static Status ProcessConfigDir( std::map<std::string, std::string> &config,
                                       const std::string                  &dir );

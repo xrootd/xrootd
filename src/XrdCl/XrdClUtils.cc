@@ -536,12 +536,17 @@ namespace XrdCl
   }
 
   //----------------------------------------------------------------------------
-  // Process a config file and return key-value pairs
+  // Process a config file and add its key-value pairs to the config
   //----------------------------------------------------------------------------
   Status Utils::ProcessConfig( std::map<std::string, std::string> &config,
                                const std::string                  &file )
   {
-    config.clear();
+    //--------------------------------------------------------------------------
+    // The callers read several files into one map, for example
+    // XRD_CLCONFFILE after ~/.xrootd/client.conf, thus do not clear it. Read
+    // into a map of this file, to leave the config as it was on an error.
+    //--------------------------------------------------------------------------
+    std::map<std::string, std::string> fileConfig;
     std::ifstream inFile( file.c_str() );
     if( !inFile.good() )
       return Status( stError, errOSError, errno );
@@ -565,17 +570,20 @@ namespace XrdCl
       std::string value = line.substr( pos + 1 ); Trim( value );
       if( key.empty() )
         return Status( stError, errConfig );
-      config[key] = value;
+      fileConfig[key] = value;
     }
 
     if( errno )
       return Status( stError, errOSError, errno );
+
+    for( auto &entry : fileConfig )
+      config[entry.first] = std::move( entry.second );
     return Status();
   }
 
-  //------------------------------------------------------------------------
-  //! Process a config directory and return key-value pairs
-  //------------------------------------------------------------------------
+  //----------------------------------------------------------------------------
+  // Process the config files of a directory in alphabetic order
+  //----------------------------------------------------------------------------
   Status Utils::ProcessConfigDir( std::map<std::string, std::string> &config,
                                   const std::string                  &dir )
   {
@@ -591,6 +599,9 @@ namespace XrdCl
                   dir.c_str(), st.ToString().c_str() );
       return st;
     }
+
+    // A later file supersedes an earlier one, thus fix the order
+    std::sort( entries.begin(), entries.end() );
 
     static const std::string suffix   = ".conf";
     for( auto &entry : entries )
