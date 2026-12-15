@@ -28,6 +28,16 @@
 #include "XrdCl/XrdClTaskManager.hh"
 #include "XrdCl/XrdClSIDManager.hh"
 #include "XrdCl/XrdClPropertyList.hh"
+#include "XrdCl/XrdClUtils.hh"
+
+#include <climits>
+#include <filesystem>
+#include <fstream>
+#include <map>
+#include <string>
+
+#include <stdlib.h>
+#include <unistd.h>
 
 //------------------------------------------------------------------------------
 // Declaration
@@ -244,4 +254,95 @@ TEST(UtilsTest, PropertyListReturnsTheValuesThatWereSet)
   EXPECT_TRUE( l.Get( "vector", v2 ) );
   for( size_t i = 0; i < v1.size(); ++i )
     EXPECT_EQ( v1[i], v2[i] );
+}
+
+//------------------------------------------------------------------------------
+// Config files
+//------------------------------------------------------------------------------
+namespace
+{
+  // A config file with the given contents, removed at the end of the test
+  class ConfigFile
+  {
+    public:
+      explicit ConfigFile( const std::string &contents )
+      {
+        path = ( std::filesystem::temp_directory_path() /
+                 "xrdcl-config.XXXXXX" ).string();
+        int fd = mkstemp( path.data() );
+        EXPECT_NE( fd, -1 );
+        close( fd );
+        std::ofstream( path ) << contents;
+      }
+
+      ~ConfigFile() { std::filesystem::remove( path ); }
+
+      std::string path;
+  };
+}
+
+TEST(UtilsTest, ProcessConfigSplitsALineAtTheFirstEqualSign)
+{
+  ConfigFile file( "# comment\n"
+                   "url = s3://host/path?a=b&c=d\n"
+                   "   \n"
+                   "  # indented comment\n"
+                   "empty =\n"
+                   "\tkey=value \n"
+                   "crlf = yes\r\n" );
+
+  std::map<std::string, std::string> config;
+  auto st = XrdCl::Utils::ProcessConfig( config, file.path );
+  ASSERT_TRUE( st.IsOK() ) << st.ToString();
+
+  const std::map<std::string, std::string> expected{
+    { "url", "s3://host/path?a=b&c=d" }, { "empty", "" }, { "key", "value" },
+    { "crlf", "yes" } };
+  EXPECT_EQ( config, expected );
+}
+
+// XrdClHttp trims a token of a file with a CRLF line end
+TEST(UtilsTest, TrimRemovesAllWhiteSpaceAtBothEnds)
+{
+  std::string str = " \t token with spaces \r\n";
+  XrdCl::Utils::Trim( str );
+  EXPECT_EQ( str, "token with spaces" );
+
+  str = " \t\r\n";
+  XrdCl::Utils::Trim( str );
+  EXPECT_EQ( str, "" );
+}
+
+TEST(UtilsTest, ProcessConfigRejectsALineWithoutAKey)
+{
+  std::map<std::string, std::string> config;
+
+  ConfigFile noEqual( "key value\n" );
+  EXPECT_EQ( XrdCl::Utils::ProcessConfig( config, noEqual.path ).code,
+             XrdCl::errConfig );
+
+  ConfigFile noKey( " = value\n" );
+  EXPECT_EQ( XrdCl::Utils::ProcessConfig( config, noKey.path ).code,
+             XrdCl::errConfig );
+}
+
+TEST(UtilsTest, ToIntAcceptsOnlyANumberInTheRangeOfInt)
+{
+  int value = 0;
+  EXPECT_TRUE( XrdCl::Utils::ToInt( "42", value ) );
+  EXPECT_EQ( value, 42 );
+  EXPECT_TRUE( XrdCl::Utils::ToInt( "0x10", value ) );
+  EXPECT_EQ( value, 16 );
+  EXPECT_TRUE( XrdCl::Utils::ToInt( "-2147483648", value ) );
+  EXPECT_EQ( value, INT_MIN );
+  EXPECT_TRUE( XrdCl::Utils::ToInt( "2147483647", value ) );
+  EXPECT_EQ( value, INT_MAX );
+
+  value = 7;
+  EXPECT_FALSE( XrdCl::Utils::ToInt( "2147483648", value ) );
+  EXPECT_FALSE( XrdCl::Utils::ToInt( "4294967304", value ) );
+  EXPECT_FALSE( XrdCl::Utils::ToInt( "99999999999999999999999", value ) );
+  EXPECT_FALSE( XrdCl::Utils::ToInt( "", value ) );
+  EXPECT_FALSE( XrdCl::Utils::ToInt( "12abc", value ) );
+  EXPECT_EQ( value, 7 );
 }
