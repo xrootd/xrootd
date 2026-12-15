@@ -238,3 +238,16 @@ TEST_F(EnvTest, ResolveTakesTheFirstNameInByteOrderInOneFile) {
   EXPECT_TRUE(e.ResolveString("res_names", "XRD_TEST_RES_NAMES", &files, value));
   EXPECT_EQ(value, "mixed");
 }
+
+// DefaultEnv stores the settings of the plug-ins in client.conf as strings
+TEST_F(EnvTest, ResolveIntReadsAnIntegerStoredAsAString) {
+  int value = 0;
+
+  e.PutString("res_int_conf", "0x20");
+  EXPECT_TRUE(e.ResolveInt("res_int_conf", "XRD_TEST_RES_INT_CONF", nullptr, value, 4));
+  EXPECT_EQ(value, 32);
+
+  e.PutString("res_int_conf_bad", "many");
+  EXPECT_FALSE(e.ResolveInt("res_int_conf_bad", "XRD_TEST_RES_INT_CONF_BAD", nullptr, value, 4));
+  EXPECT_EQ(value, 4);
+}
