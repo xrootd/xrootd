@@ -326,6 +326,48 @@ TEST(UtilsTest, ProcessConfigRejectsALineWithoutAKey)
              XrdCl::errConfig );
 }
 
+// DefaultEnv reads ~/.xrootd/client.conf and then XRD_CLCONFFILE into one map
+TEST(UtilsTest, ProcessConfigAddsAFileToTheKeysOfAnEarlierFile)
+{
+  ConfigFile earlier( "kept = earlier\nreplaced = earlier\n" );
+  ConfigFile later( "replaced = later\nadded = later\n" );
+  ConfigFile invalid( "invalid = later\nno equal sign\n" );
+
+  std::map<std::string, std::string> config;
+  ASSERT_TRUE( XrdCl::Utils::ProcessConfig( config, earlier.path ).IsOK() );
+  ASSERT_TRUE( XrdCl::Utils::ProcessConfig( config, later.path ).IsOK() );
+  // An invalid file does not change the map
+  EXPECT_FALSE( XrdCl::Utils::ProcessConfig( config, invalid.path ).IsOK() );
+
+  const std::map<std::string, std::string> expected{
+    { "kept", "earlier" }, { "replaced", "later" }, { "added", "later" } };
+  EXPECT_EQ( config, expected );
+}
+
+TEST(UtilsTest, ProcessConfigDirReadsTheFilesInAlphabeticOrder)
+{
+  std::string dir = ( std::filesystem::temp_directory_path() /
+                      "xrdcl-config-dir.XXXXXX" ).string();
+  ASSERT_NE( mkdtemp( dir.data() ), nullptr );
+  const std::filesystem::path path( dir );
+
+  // Made in another order than the alphabetic one
+  std::ofstream( path / "c.conf" ) << "key = c\nc = c\n";
+  std::ofstream( path / "a.conf" ) << "key = a\na = a\n";
+  std::ofstream( path / "b.conf" ) << "key = b\nb = b\n";
+  std::ofstream( path / "d.txt" ) << "key = d\n";
+
+  std::map<std::string, std::string> config{ { "earlier", "yes" } };
+  auto st = XrdCl::Utils::ProcessConfigDir( config, dir );
+  std::filesystem::remove_all( path );
+  ASSERT_TRUE( st.IsOK() ) << st.ToString();
+
+  const std::map<std::string, std::string> expected{
+    { "earlier", "yes" }, { "key", "c" }, { "a", "a" }, { "b", "b" },
+    { "c", "c" } };
+  EXPECT_EQ( config, expected );
+}
+
 TEST(UtilsTest, ToIntAcceptsOnlyANumberInTheRangeOfInt)
 {
   int value = 0;
