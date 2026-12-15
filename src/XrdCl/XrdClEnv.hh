@@ -176,7 +176,9 @@ namespace XrdCl
       //! @param shellKey     : shell environment variable to import from;
       //!                       may be empty to skip shell lookup
       //! @param pluginConfig : optional map of plug-in settings from
-      //!                       client.plugins.d; may be null
+      //!                       client.plugins.d; may be null. A key of
+      //!                       the map can be @a key or @a shellKey, in
+      //!                       any case
       //! @param value        : output parameter, receives the resolved
       //!                       value
       //! @param defaultValue : fallback value when no earlier source
@@ -210,7 +212,9 @@ namespace XrdCl
       //! @param shellKey     : shell environment variable to import from;
       //!                       may be empty to skip shell lookup
       //! @param pluginConfig : optional map of plug-in settings from
-      //!                       client.plugins.d; may be null
+      //!                       client.plugins.d; may be null. A key of
+      //!                       the map can be @a key or @a shellKey, in
+      //!                       any case
       //! @param value        : output parameter, receives the resolved
       //!                       value
       //! @param defaultValue : fallback value when no earlier source

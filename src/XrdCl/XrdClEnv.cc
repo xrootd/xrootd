@@ -25,6 +25,23 @@
 #include "XrdCl/XrdClConstants.hh"
 #include "XrdCl/XrdClUtils.hh"
 
+namespace
+{
+  //----------------------------------------------------------------------------
+  // The value of a setting in a plug-in file. The file can name the setting
+  // or its shell variable, for example XrdClS3Endpoint or XRDCLS3_ENDPOINT.
+  //----------------------------------------------------------------------------
+  std::string GetFileValue( const std::map<std::string, std::string> &config,
+                            const std::string                         &key,
+                            const std::string                         &shellKey )
+  {
+    std::string value = XrdCl::Env::GetPluginConfigValue( config, key );
+    if( value.empty() && !shellKey.empty() )
+      value = XrdCl::Env::GetPluginConfigValue( config, shellKey );
+    return value;
+  }
+}
+
 namespace XrdCl
 {
   //----------------------------------------------------------------------------
@@ -75,7 +92,8 @@ namespace XrdCl
     // Then the plug-in file, which supersedes a value set in the code
     if( pluginConfig )
     {
-      const std::string fileValue = GetPluginConfigValue( *pluginConfig, key );
+      const std::string fileValue = GetFileValue( *pluginConfig, key,
+                                                  shellKey );
       if( !fileValue.empty() )
       {
         PutString( key, fileValue );
@@ -117,7 +135,7 @@ namespace XrdCl
 
     if( pluginConfig )
     {
-      const auto strValue = GetPluginConfigValue( *pluginConfig, key );
+      const auto strValue = GetFileValue( *pluginConfig, key, shellKey );
       if( !strValue.empty() )
       {
         int intValue = 0;

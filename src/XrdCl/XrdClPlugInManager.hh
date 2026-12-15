@@ -98,7 +98,12 @@ namespace XrdCl
       //! lib - plugin library to be loaded
       //! enable - determines whether the plug-in should be enabled or not
       //!
-      //! You may use any other keys for your own purposes.
+      //! You may use any other keys for your own purposes. The plug-ins
+      //! XrdClHttp and XrdClS3 read their settings from these keys. A key
+      //! can be the name of the setting, for example HttpCertFile or
+      //! XrdClS3Endpoint, or the name of its shell variable, for example
+      //! XRD_HTTPCERTFILE or XRDCLS3_ENDPOINT, in any case. The shell
+      //! variable supersedes the file.
       //!
       //! The first directory with a setting for a URL decides it, and the
       //! directories after it cannot change it. This applies to disabled
