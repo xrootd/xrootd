@@ -91,7 +91,10 @@ namespace XrdCl
     if( GetString( key, value ) && !value.empty() )
       return true;
 
+    // Store the default, as ResolveInt does, so that a later GetString
+    // gives the value in use
     value = defaultValue;
+    PutString( key, defaultValue );
     return false;
   }
 

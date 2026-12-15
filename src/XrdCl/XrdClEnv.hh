@@ -169,8 +169,8 @@ namespace XrdCl
       //!      PutString,
       //!   4. @a defaultValue.
       //! As for the other settings of XrdCl, the shell and the files
-      //! supersede a value set in the code. A shell or plug-in value is
-      //! stored under @a key. @a defaultValue is written only to @a value.
+      //! supersede a value set in the code. A shell, plug-in, or default
+      //! value is stored under @a key.
       //! @param key          : environment key to store the resolved value
       //!                       under
       //! @param shellKey     : shell environment variable to import from;
