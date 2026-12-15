@@ -37,12 +37,16 @@ class FactoryCredentialsTest : public testing::Test {
 public:
 
 void SetUp() override {
+    // The key files and the keys of the factory are static: forget those
+    // of an earlier test, which can name a removed directory
+    Factory::ResetCredentials();
     auto temp_dir_path = std::filesystem::temp_directory_path() / "factory_creds.XXXXXX";
     m_tempdir = temp_dir_path.string();
     ASSERT_TRUE(mkdtemp(m_tempdir.data()) != NULL) << "Failed to create temporary directory for credentials";
 };
 
 void TearDown() override {
+    Factory::ResetCredentials();
     if (!m_tempdir.empty()) {
         std::filesystem::remove_all(m_tempdir);
     }
