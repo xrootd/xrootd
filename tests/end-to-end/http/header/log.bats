@@ -56,6 +56,54 @@ setup() {
 	refute_output --partial 'evil.example.com'
 }
 
+# The token and the headers can also come from the shell, from client.conf and
+# from the plug-in file. The client log has the name of the setting, but not
+# its value, also when a later source replaces the value.
+
+@test "a token of the shell should not be written to the client log" {
+	BEARER_TOKEN=SUPERSECRETTOKEN XRD_LOGLEVEL=Dump XRD_LOGFILE=client.log \
+		run xrdcp $HOST//examplefile -
+	run -0 cat client.log
+	assert_output --partial 'BEARER_TOKEN=REDACTED'
+	refute_output --partial 'SUPERSECRETTOKEN'
+}
+
+@test "headers of the shell should not be written to the client log" {
+	XRD_HTTPHEADERS='Authorization: Bearer SUPERSECRETTOKEN' \
+		XRD_LOGLEVEL=Dump XRD_LOGFILE=client.log \
+		run xrdcp $HOST//examplefile -
+	run -0 cat client.log
+	assert_output --partial 'XRD_HTTPHEADERS'
+	refute_output --partial 'SUPERSECRETTOKEN'
+}
+
+# --header replaces the headers of client.conf
+@test "a token of client.conf should not be written to the client log" {
+	printf 'BearerToken = SUPERSECRETTOKEN\nHttpHeaders = X-A: SUPERSECRETHEADER\n' > client.conf
+	XRD_CLCONFFILE="$PWD/client.conf" XRD_LOGLEVEL=Dump XRD_LOGFILE=client.log \
+		run xrdcp -H 'Authorization: Bearer SUPERSECRETOPTION' $HOST//examplefile -
+	run -0 cat client.log
+	assert_output --partial 'BearerToken'
+	refute_output --partial 'SUPERSECRETTOKEN'
+	refute_output --partial 'SUPERSECRETHEADER'
+	refute_output --partial 'SUPERSECRETOPTION'
+}
+
+# The token of the plug-in file replaces the token of client.conf
+@test "a token of the plug-in file should not be written to the client log" {
+	mkdir plugins
+	cp "$SETUP_DIR/client-plugins/http.conf" plugins/
+	echo 'BearerToken = SUPERSECRETTOKEN' >> plugins/http.conf
+	echo 'BearerToken = SUPERSECRETCONF' > client.conf
+	XRD_PLUGINCONFDIR="$PWD/plugins" XRD_CLCONFFILE="$PWD/client.conf" \
+		XRD_LOGLEVEL=Dump XRD_LOGFILE=client.log \
+		run xrdcp $HOST//examplefile -
+	run -0 cat client.log
+	assert_output --partial 'bearertoken'
+	refute_output --partial 'SUPERSECRETTOKEN'
+	refute_output --partial 'SUPERSECRETCONF'
+}
+
 #
 # the message the client log holds for each fault
 #
