@@ -343,7 +343,7 @@ namespace XrdCl
     Status st = Utils::ProcessConfig( config, confFile );
     if( !st.IsOK() )
     {
-      log->Debug( PlugInMgrMsg, "Unable process config %s: %s",
+      log->Error( PlugInMgrMsg, "Unable to process config %s: %s",
                   confFile.c_str(), st.ToString().c_str() );
       return;
     }

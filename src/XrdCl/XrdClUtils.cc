@@ -49,9 +49,13 @@
 
 namespace
 {
-  bool isNotSpace( char c )
+  //----------------------------------------------------------------------------
+  // All white space, also tabs and the carriage return of a CRLF line end.
+  // isspace of a negative char other than EOF is undefined.
+  //----------------------------------------------------------------------------
+  bool isNotSpace( unsigned char c )
   {
-    return c != ' ';
+    return !std::isspace( c );
   }
 
   //----------------------------------------------------------------------------
@@ -543,15 +547,21 @@ namespace XrdCl
     std::string line;
     while( std::getline( inFile, line ) )
     {
+      Trim( line );
       if( line.empty() || line[0] == '#' )
         continue;
 
-      std::vector<std::string> elems;
-      splitString( elems, line, "=" );
-      if( elems.size() != 2 )
+      //------------------------------------------------------------------------
+      // The first '=' ends the key, thus a value can contain '=', for
+      // example a URL with a query, and can be empty
+      //------------------------------------------------------------------------
+      const size_t pos = line.find( '=' );
+      if( pos == std::string::npos )
         return Status( stError, errConfig );
-      std::string key   = elems[0]; Trim( key );
-      std::string value = elems[1]; Trim( value );
+      std::string key   = line.substr( 0, pos ); Trim( key );
+      std::string value = line.substr( pos + 1 ); Trim( value );
+      if( key.empty() )
+        return Status( stError, errConfig );
       config[key] = value;
     }
 

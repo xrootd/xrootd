@@ -180,7 +180,8 @@ namespace XrdCl
                                       const std::string                  &dir );
 
       //------------------------------------------------------------------------
-      //! Trim a string
+      //! Remove the white space at both ends of a string: spaces, tabs, and
+      //! the carriage returns and line feeds of a line end
       //------------------------------------------------------------------------
       static void Trim( std::string &str );
 
