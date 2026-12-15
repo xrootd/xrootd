@@ -185,17 +185,22 @@ Factory::Initialize()
 
         // Headers to inject into outgoing requests, given as a newline separated
         // list of "<name>: <value>" entries.  Set programmatically by xrdcp for
-        // its --header option, so only fall back to the environment variable when
-        // no value was provided.  HeaderBuilder::Build is what interprets it, once
-        // per request.
+        // its --header option, which must win over the shell, so only fall back
+        // to the shell and the plug-in files when no value was provided.
+        // HeaderBuilder::Build is what interprets it, once per request.
         //
         // Note this deliberately does not use SetIfEmpty: header values routinely
         // carry credentials and must not be written to the log.
         std::string val;
         if (!env->GetString("HttpHeaders", val) || val.empty()) {
-            env->PutString("HttpHeaders", "");
-            env->ImportString("HttpHeaders", "XRD_HTTPHEADERS");
+            env->ResolveString("HttpHeaders", "XRD_HTTPHEADERS", &m_plugin_configs, val, "");
         }
+
+        // The token, or the file with the token, for the requests; see
+        // GetBearerToken.  The shell variables are those of the WLCG token
+        // discovery.  Do not log them: a token is a credential.
+        env->ResolveString("BearerToken", "BEARER_TOKEN", &m_plugin_configs, val, "");
+        env->ResolveString("BearerTokenFile", "BEARER_TOKEN_FILE", &m_plugin_configs, val, "");
 
         // Start up the cache for the OPTIONS response
         auto &cache = XrdClHttp::VerbsCache::Instance();

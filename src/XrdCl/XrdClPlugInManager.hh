@@ -106,14 +106,33 @@ namespace XrdCl
       //! setting only once in a file: for two names of one setting, the
       //! first name in byte order wins, and the plug-in logs a warning.
       //!
+      //! The settings of XrdClHttp, with the shell variable XRD_<NAME>:
+      //! HttpCertFile, HttpCertDir, HttpClientCertFile, HttpClientKeyFile,
+      //! HttpDisableX509, HttpStatisticsLocation, HttpMinimumHeaderTimeout,
+      //! HttpDefaultHeaderTimeout, HttpMaxPendingOps, HttpNumThreads,
+      //! HttpStallTimeout, HttpSlowRateBytesSec and HttpHeaders. Also
+      //! BearerToken and BearerTokenFile, with the shell variables
+      //! BEARER_TOKEN and BEARER_TOKEN_FILE.
+      //!
+      //! The settings of XrdClS3, with the shell variable XRDCLS3_<NAME>
+      //! of the name without XrdClS3: XrdClS3Endpoint, XrdClS3UrlStyle,
+      //! XrdClS3Region, XrdClS3AccessKeyLocation, XrdClS3SecretKeyLocation,
+      //! XrdClS3MkdirSentinel and XrdClS3BucketConfigs. For each name in
+      //! XrdClS3BucketConfigs, also XrdClS3<name>BucketName,
+      //! XrdClS3<name>AccessKeyLocation and XrdClS3<name>SecretKeyLocation,
+      //! which have no shell variable.
+      //!
       //! These settings apply to the whole process, not to the URLs of the
       //! file. When several files load the same library, the first file
       //! which gives a setting decides it, in the order of the directories
       //! above and, within one directory, in alphabetic order. An empty
       //! value counts as no value. The shell variable supersedes all
       //! files, and the files supersede client.conf and a value set in the
-      //! code. The plug-in reads the settings when it makes the first file
-      //! or filesystem.
+      //! code. HttpHeaders is the exception: xrdcp sets it in the code for
+      //! its --header option, thus a value of the code or of client.conf
+      //! supersedes the shell and the files. A file can give only one
+      //! header, as its value has only one line. The plug-in reads the
+      //! settings when it makes the first file or filesystem.
       //!
       //! The URLs follow another rule. The first directory with a setting
       //! for a URL decides it, and the directories after it cannot change
