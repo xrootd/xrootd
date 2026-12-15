@@ -25,6 +25,21 @@ add_unit_tests(
     ${PROJECT_SOURCE_DIR}/src
 )
 
+# The factory reads the settings of the plug-in files only once in a process,
+# thus the tests of these settings have their own executable. The factory
+# starts worker threads, thus the tests have a time limit.
+add_unit_tests(pluginconfig
+  SOURCES
+    XrdClHttpFactoryPluginConfig.cc
+  LIBRARIES
+    XrdClHttpObj
+    XrdCl
+    CURL::libcurl
+  INCLUDE_DIRECTORIES
+    ${PROJECT_SOURCE_DIR}/src
+  PROPERTIES TIMEOUT 30
+)
+
 # The tests of the third-party copy compile XrdClHttpFilesystem.cc
 # themselves, thus they link the plug-in without it.
 file(GLOB_RECURSE XrdClHttpWithoutFilesystemSources
