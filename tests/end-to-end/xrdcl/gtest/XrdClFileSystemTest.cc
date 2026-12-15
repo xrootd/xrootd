@@ -610,10 +610,11 @@ void FileSystemTest::DirListTest()
   //----------------------------------------------------------------------------
   // Now list an empty directory
   //----------------------------------------------------------------------------
-  std::string emptyDirPath = dataPath + "/empty" ;
+  std::string emptyDirPath = NewPath( dataPath, "empty" );
   EXPECT_XRDST_OK( fs.MkDir( emptyDirPath, MkDirFlags::None, Access::None ) );
   EXPECT_XRDST_OK( fs.DeepLocate( emptyDirPath, OpenFlags::PrefName, info ) );
-  EXPECT_TRUE( info->GetSize() );
+  ASSERT_TRUE( info );
+  ASSERT_TRUE( info->GetSize() );
   FileSystem fs3( info->Begin()->GetAddress() );
   EXPECT_XRDST_OK( fs3.DirList( emptyDirPath, DirListFlags::Stat, list ) );
   ASSERT_TRUE( list );
