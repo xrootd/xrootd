@@ -16,8 +16,9 @@
 // along with XRootD.  If not, see <http://www.gnu.org/licenses/>.
 //------------------------------------------------------------------------------
 
-#include <cstdlib>
 #include <algorithm>
+#include <cctype>
+#include <cstdlib>
 
 #include "XrdCl/XrdClEnv.hh"
 #include "XrdCl/XrdClDefaultEnv.hh"
@@ -49,7 +50,10 @@ namespace XrdCl
   //----------------------------------------------------------------------------
   std::string Env::UnifyKey( std::string key )
   {
-    std::transform( key.begin(), key.end(), key.begin(), ::tolower );
+    // tolower of a negative char other than EOF is undefined, and char is
+    // signed on some platforms
+    std::transform( key.begin(), key.end(), key.begin(),
+                    []( unsigned char c ) { return std::tolower( c ); } );
 
     static const char prefix[] = "xrd_";
     if( key.compare( 0, sizeof( prefix ) - 1, prefix ) == 0 )
