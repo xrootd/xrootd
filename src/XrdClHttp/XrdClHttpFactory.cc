@@ -33,6 +33,7 @@
 #include "XrdVersion.hh"
 
 #include <stdio.h>
+#include <string.h>
 #include <unistd.h>
 
 XrdVERSIONINFO(XrdClGetPlugIn, XrdClGetPlugIn)
@@ -55,6 +56,7 @@ Factory::GetHeaderTimeoutWithDefault(time_t oper_timeout)
 
 bool Factory::m_initialized = false;
 std::map<std::string, std::string> Factory::m_plugin_config;
+std::mutex Factory::m_plugin_config_mutex;
 std::shared_ptr<XrdClHttp::HandlerQueue> Factory::m_queue;
 XrdCl::Log *Factory::m_log = nullptr;
 std::once_flag Factory::m_init_once;
@@ -87,6 +89,10 @@ Factory::Initialize()
         if (!env) {
             return;
         }
+
+        // The plug-in manager can give another map while the settings
+        // are read
+        std::lock_guard config_lock(m_plugin_config_mutex);
 
         SetupX509();
 
@@ -281,7 +287,14 @@ void LogIfSet(XrdCl::Log &log, const std::string &optName, const std::string &va
 void
 Factory::SetPluginConfig(const std::map<std::string, std::string> &config)
 {
-    m_plugin_config = config;
+    // Several files can load the library. The plug-in manager reads the
+    // directories with the highest priority first, thus the first value
+    // of a key stays. The keys are unified, so that the case of a key
+    // does not change which file wins.
+    std::lock_guard lock(m_plugin_config_mutex);
+    for (const auto &[key, value] : config) {
+        m_plugin_config.emplace(XrdCl::Env::UnifyKey(key), value);
+    }
 }
 
 void
