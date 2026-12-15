@@ -265,7 +265,12 @@ XrdClS3::DownloadUrl(const std::string &url, XrdClHttp::HeaderCallout *header_ca
     http_file->SetProperty("XrdClHttpFullDownload", "true");
 
     auto http_file_raw = http_file.get();
-    S3DownloadHandler *downloadHandler = new S3DownloadHandler(std::move(http_file), handler, timeout);
+    std::unique_ptr<S3DownloadHandler> downloadHandler(new S3DownloadHandler(std::move(http_file), handler, timeout));
 
-    return http_file_raw->Open(url, XrdCl::OpenFlags::Read, XrdCl::Access::None, downloadHandler, timeout);
+    // Open does not call the handler when it fails at once
+    auto st = http_file_raw->Open(url, XrdCl::OpenFlags::Read, XrdCl::Access::None, downloadHandler.get(), timeout);
+    if (st.IsOK()) {
+        downloadHandler.release();
+    }
+    return st;
 }

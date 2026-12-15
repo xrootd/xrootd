@@ -229,18 +229,18 @@ StatHandler::HandleResponse(XrdCl::XRootDStatus *status_raw, XrdCl::AnyObject *r
 
     auto expiry = time(NULL) + m_timeout;
 
-    st = DownloadUrl(
-        https_url,
-        m_header_callout,
-        new DirListResponseHandler(
-            true, https_url, obj, m_header_callout, new StatHandlerDirectory(m_handler), expiry, m_logger
-        ),
-        m_timeout
-    );
+    // The handlers stay with this function when the download fails at once
+    std::unique_ptr<StatHandlerDirectory> directory_handler(new StatHandlerDirectory(m_handler));
+    std::unique_ptr<DirListResponseHandler> list_handler(new DirListResponseHandler(
+        true, https_url, obj, m_header_callout, directory_handler.get(), expiry, m_logger
+    ));
+    st = DownloadUrl(https_url, m_header_callout, list_handler.get(), m_timeout);
     if (!st.IsOK()) {
-        if (m_handler) return m_handler->HandleResponse(new XrdCl::XRootDStatus(st), response_holder.release());
+        if (m_handler) return m_handler->HandleResponse(new XrdCl::XRootDStatus(st), nullptr);
         else return;
     }
+    list_handler.release();
+    directory_handler.release();
 }
 
 void
@@ -602,14 +602,15 @@ Filesystem::DirList(const std::string          &path,
     }
     auto expiry = time(NULL) + timeout;
 
-    return DownloadUrl(
-        https_url,
-        &m_header_callout,
-        new DirListResponseHandler(
-            false, https_url, obj, &m_header_callout, handler, expiry, *m_logger
-        ), 
-        timeout
-    );
+    // The handler stays with this function when the download fails at once
+    std::unique_ptr<DirListResponseHandler> list_handler(new DirListResponseHandler(
+        false, https_url, obj, &m_header_callout, handler, expiry, *m_logger
+    ));
+    st = DownloadUrl(https_url, &m_header_callout, list_handler.get(), timeout);
+    if (st.IsOK()) {
+        list_handler.release();
+    }
+    return st;
 }
 
 std::pair<XrdCl::XRootDStatus, XrdCl::FileSystem*>
@@ -819,14 +820,17 @@ Filesystem::Stat(const std::string      &path,
         https_url += (query_loc == std::string::npos) ? "?" : "&";
         https_url += "list-type=2&delimiter=/&encoding-type=url&max-keys=1";
         auto expiry = time(NULL) + timeout;
-        return DownloadUrl(
-            https_url,
-            &m_header_callout,
-            new DirListResponseHandler(
-                true, https_url, "", &m_header_callout, new StatHandlerDirectory(handler), expiry, *m_logger
-            ),
-            timeout
-        );
+        // The handlers stay with this function when the download fails at once
+        std::unique_ptr<StatHandlerDirectory> directory_handler(new StatHandlerDirectory(handler));
+        std::unique_ptr<DirListResponseHandler> list_handler(new DirListResponseHandler(
+            true, https_url, "", &m_header_callout, directory_handler.get(), expiry, *m_logger
+        ));
+        auto st = DownloadUrl(https_url, &m_header_callout, list_handler.get(), timeout);
+        if (st.IsOK()) {
+            list_handler.release();
+            directory_handler.release();
+        }
+        return st;
     }
     auto [st, fs] = GetFSHandle(cleaned_path);
     if (!st.IsOK()) {

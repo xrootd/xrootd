@@ -27,6 +27,8 @@
 
 namespace XrdClS3 {
 
+// Download the URL, and give the contents to the handler. On an error of the
+// return value, the handler is not called, and the caller still owns it.
 XrdCl::XRootDStatus DownloadUrl(const std::string &url, XrdClHttp::HeaderCallout *header_callout, XrdCl::ResponseHandler *handler, time_t timeout);
 
 } // namespace XrdClS3
