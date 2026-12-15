@@ -1237,10 +1237,11 @@ CurlWorker::RunStatic(CurlWorker *myself)
 
 void
 CurlWorker::Run() {
-    int max_pending = 50;
-    XrdCl::DefaultEnv::GetEnv()->GetInt("HttpMaxPendingOps", max_pending);
-    m_continue_queue.reset(new HandlerQueue(max_pending));
+    // The factory checked the limit of the global queue. The entry in the
+    // environment can still hold an invalid value from the shell, because
+    // PutInt does not change an imported entry.
     auto &queue = *m_queue.get();
+    m_continue_queue.reset(new HandlerQueue(queue.GetMaxPendingOps()));
     m_logger->Debug(kLogXrdClHttp, "Started a curl worker");
 
     CURLM *multi_handle = curl_multi_init();

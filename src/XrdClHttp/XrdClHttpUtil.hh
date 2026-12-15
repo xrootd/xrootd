@@ -222,6 +222,9 @@ public:
     // Returns the class default number of pending operations.
     static unsigned GetDefaultMaxPendingOps() {return m_default_max_pending_ops;}
 
+    // Returns the number of pending operations allowed in this queue.
+    unsigned GetMaxPendingOps() const {return m_max_pending_ops;}
+
     // Returns a summary of the queue's performance statistics.
     static std::string GetMonitoringJson();
 
