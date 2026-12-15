@@ -42,11 +42,13 @@ std::shared_mutex Factory::m_bucket_auth_map_mutex;
 bool Factory::m_initialized = false;
 XrdCl::Log *Factory::m_log{nullptr};
 std::once_flag Factory::m_init_once;
+std::once_flag Factory::m_config_once;
 std::string Factory::m_endpoint = "";
 std::string Factory::m_service = "s3";
 std::string Factory::m_region = "";
 std::string Factory::m_url_style = "path";
 std::map<std::string, std::string> Factory::m_plugin_config;
+std::mutex Factory::m_plugin_config_mutex;
 std::string Factory::m_mkdir_sentinel;
 Factory::Credentials Factory::m_default_creds;
 std::unordered_map<std::string, Factory::Credentials> Factory::m_bucket_location_map;
@@ -98,8 +100,15 @@ Factory::Factory() {
         if (!env) {
             return;
         }
-        InitS3Config();
         m_initialized = true;
+    });
+}
+
+void
+Factory::ApplyConfig() {
+    std::call_once(m_config_once, [] {
+        std::lock_guard lock(m_plugin_config_mutex);
+        InitS3Config();
     });
 }
 
@@ -176,12 +185,14 @@ Factory::CanonicalizeQueryString(const std::string &url) {
 XrdCl::FilePlugIn *
 Factory::CreateFile(const std::string & /*url*/) {
     if (!m_initialized) {return nullptr;}
+    ApplyConfig();
     return new File(m_log);
 }
 
 XrdCl::FileSystemPlugIn *
 Factory::CreateFileSystem(const std::string & url) {
     if (!m_initialized) {return nullptr;}
+    ApplyConfig();
     return new Filesystem(url, m_log);
 }
 
@@ -345,7 +356,14 @@ Factory::ExtractHostname(const std::string_view url) {
 void
 Factory::SetPluginConfig(const std::map<std::string, std::string> &config)
 {
-    m_plugin_config = config;
+    // Several files can load the library. The plug-in manager reads the
+    // directories with the highest priority first, thus the first value
+    // of a key stays. The keys are unified, so that the case of a key
+    // does not change which file wins.
+    std::lock_guard lock(m_plugin_config_mutex);
+    for (const auto &[key, value] : config) {
+        m_plugin_config.emplace(XrdCl::Env::UnifyKey(key), value);
+    }
 }
 
 void

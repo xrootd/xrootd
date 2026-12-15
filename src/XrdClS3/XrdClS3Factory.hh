@@ -102,7 +102,9 @@ public:
         m_bucket_auth_map.clear();
     }
 
-    // Store the plug-in configuration map from client.plugins.d.
+    // Add the settings of a plug-in file in client.plugins.d. When several
+    // files load the library, the first value of each key stays. The
+    // settings are read once, when the first file or filesystem is made.
     static void SetPluginConfig(const std::map<std::string, std::string> &config);
 
 private:
@@ -111,12 +113,17 @@ private:
     // settings
     static void InitS3Config();
 
+    // Read the settings once, after the plug-in manager gave all the
+    // plug-in files
+    static void ApplyConfig();
+
     // Helper function to canonicalize the query string for V4 signing.
     static std::string CanonicalizeQueryString(const std::string &url);
 
     static bool m_initialized;
     static XrdCl::Log *m_log;
     static std::once_flag m_init_once;
+    static std::once_flag m_config_once;
 
     // Endpoint for the S3 service we will use
     static std::string m_endpoint;
@@ -124,6 +131,7 @@ private:
     static std::string m_region;
     static std::string m_url_style;
     static std::map<std::string, std::string> m_plugin_config;
+    static std::mutex m_plugin_config_mutex;
 
     // S3 doesn't have the concept of "directories"; if a given name
     // (some/path) has an object containing it as a prefix
