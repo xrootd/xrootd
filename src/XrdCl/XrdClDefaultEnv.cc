@@ -411,11 +411,10 @@ namespace XrdCl
       it = config.find( varsInt[i].name );
       if( it != config.end() )
       {
-        char *endPtr = 0;
-        int value = (int)strtol( it->second.c_str(), &endPtr, 0 );
-        if( *endPtr )
-          log->Warning( UtilityMsg, "Unable to set %s to %s: not a proper "
-                        "integer", varsInt[i].name.c_str(),
+        int value = 0;
+        if( !Utils::ToInt( it->second, value ) )
+          log->Warning( UtilityMsg, "Unable to set %s to %s: not an integer in "
+                        "the range of int", varsInt[i].name.c_str(),
                         it->second.c_str() );
         else
           PutInt( varsInt[i].name, value );

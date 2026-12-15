@@ -27,6 +27,9 @@
 #include "XrdNet/XrdNetAddr.hh"
 
 #include <algorithm>
+#include <cerrno>
+#include <climits>
+#include <cstdlib>
 #include <iomanip>
 #include <sstream>
 #include <fstream>
@@ -608,6 +611,25 @@ namespace XrdCl
     }
 
     return Status();
+  }
+
+  //----------------------------------------------------------------------------
+  // Convert a string to an int
+  //----------------------------------------------------------------------------
+  bool Utils::ToInt( const std::string &str, int &value )
+  {
+    if( str.empty() )
+      return false;
+
+    errno = 0;
+    char *endPtr = nullptr;
+    const long number = strtol( str.c_str(), &endPtr, 0 );
+    if( errno == ERANGE || *endPtr != '\0' ||
+        number < INT_MIN || number > INT_MAX )
+      return false;
+
+    value = static_cast<int>( number );
+    return true;
   }
 
   //----------------------------------------------------------------------------

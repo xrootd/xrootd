@@ -22,6 +22,7 @@
 #include "XrdCl/XrdClDefaultEnv.hh"
 #include "XrdCl/XrdClLog.hh"
 #include "XrdCl/XrdClConstants.hh"
+#include "XrdCl/XrdClUtils.hh"
 
 namespace XrdCl
 {
@@ -243,12 +244,12 @@ namespace XrdCl
       return false;
 
     Log *log = DefaultEnv::GetLog();
-    char *endPtr;
-    int value = (int)strtol( strValue.c_str(), &endPtr, 0 );
-    if( *endPtr )
+    int value = 0;
+    if( !Utils::ToInt( strValue, value ) )
     {
       log->Error( UtilityMsg,
-                  "Env: Unable to import %s as %s: %s is not a proper integer",
+                  "Env: Unable to import %s as %s: %s is not an integer in the "
+                  "range of int",
                   shellKey.c_str(), key.c_str(), strValue.c_str() );
       return false;
     }

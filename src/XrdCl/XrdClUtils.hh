@@ -186,6 +186,16 @@ namespace XrdCl
       static void Trim( std::string &str );
 
       //------------------------------------------------------------------------
+      //! Convert a string to an int, in base 8, 10 or 16 as strtol does
+      //!
+      //! @param str   : the string, which must contain only the number
+      //! @param value : receives the number on success
+      //! @return      : false if the string is not a number, or if the
+      //!                number is not in the range of int
+      //------------------------------------------------------------------------
+      static bool ToInt( const std::string &str, int &value );
+
+      //------------------------------------------------------------------------
       //! Log property list
       //------------------------------------------------------------------------
       static void LogPropertyList( Log                *log,
