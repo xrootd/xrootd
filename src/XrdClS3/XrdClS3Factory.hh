@@ -101,6 +101,14 @@ public:
         std::unique_lock lock(m_bucket_auth_map_mutex);
         m_bucket_auth_map.clear();
     }
+    // Forget the key files of the buckets and the default key files, and
+    // the keys in the cache
+    static void ResetCredentials() {
+        std::unique_lock lock(m_bucket_auth_map_mutex);
+        m_bucket_auth_map.clear();
+        m_bucket_location_map.clear();
+        m_default_creds = {};
+    }
 
     // Add the settings of a plug-in file in client.plugins.d. When several
     // files load the library, the first value of each key stays. The
