@@ -32,6 +32,7 @@
 #include <XrdCl/XrdClXRootDResponses.hh>
 
 #include <algorithm>
+#include <sstream>
 #include <fcntl.h>
 
 XrdVERSIONINFO(XrdClGetPlugIn, XrdClGetPlugIn)
@@ -392,9 +393,12 @@ Factory::InitS3Config()
     std::string bucket_configs;
     env->ResolveString("XrdClS3BucketConfigs", "XRDCLS3_BUCKETCONFIGS", &m_plugin_config, bucket_configs, "");
     if (!bucket_configs.empty()) {
+        // The names are separated by commas or white space. A line of a
+        // plug-in file cannot contain a newline.
+        std::replace(bucket_configs.begin(), bucket_configs.end(), ',', ' ');
         std::stringstream ss(bucket_configs);
         std::string config_name;
-        while (std::getline(ss, config_name)) {
+        while (ss >> config_name) {
             auto name = TrimView(config_name);
             auto bucket_name_key = std::string("XrdClS3") + std::string(name) + "BucketName";
             std::string bucket_name_val;
