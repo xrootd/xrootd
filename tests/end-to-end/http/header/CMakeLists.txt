@@ -1,4 +1,5 @@
 add_bats_tests(env.bats)
+add_bats_tests(file.bats)
 add_bats_tests(inject.bats)
 add_bats_tests(log.bats)
 add_bats_tests(option.bats)

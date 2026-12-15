@@ -202,3 +202,39 @@ TEST_F(EnvTest, ResolveFindsAPluginKeyByTheNameOfTheShellVariable) {
   EXPECT_TRUE(e.ResolveString("TestCase", "", &files, value));
   EXPECT_EQ(value, "any case");
 }
+
+// The first file decides, whatever name of the setting it uses
+TEST_F(EnvTest, ResolveTakesTheFirstFileWhateverTheNameOfTheSetting) {
+  const Env::PluginConfigs files{
+      {{"XRD_TEST_RES_ORDER", "first"}, {"res_order_int", "1"}},
+      {{"res_order", "second"}, {"XRD_TEST_RES_ORDER_INT", "2"}}};
+  std::string value;
+  int intValue = 0;
+
+  EXPECT_TRUE(e.ResolveString("res_order", "XRD_TEST_RES_ORDER", &files, value));
+  EXPECT_EQ(value, "first");
+  EXPECT_TRUE(e.ResolveInt("res_order_int", "XRD_TEST_RES_ORDER_INT", &files, intValue));
+  EXPECT_EQ(intValue, 1);
+}
+
+// An empty value counts as no value, as in the shell
+TEST_F(EnvTest, ResolveSkipsAnEmptyValueOfAnEarlierFile) {
+  const Env::PluginConfigs files{
+      {{"res_empty", ""}}, {{"res_empty", "second"}}, {{"res_empty", "third"}}};
+  std::string value;
+
+  EXPECT_TRUE(e.ResolveString("res_empty", "XRD_TEST_RES_EMPTY", &files, value, "default"));
+  EXPECT_EQ(value, "second");
+}
+
+// A file should give a setting once. For two names in one file, the first
+// name in byte order wins: upper case comes before lower case.
+TEST_F(EnvTest, ResolveTakesTheFirstNameInByteOrderInOneFile) {
+  const Env::PluginConfigs files{
+      {{"res_names", "lower"}, {"XRD_TEST_RES_NAMES", "shell name"}, {"Res_Names", "mixed"}},
+      {{"res_names", "second"}}};
+  std::string value;
+
+  EXPECT_TRUE(e.ResolveString("res_names", "XRD_TEST_RES_NAMES", &files, value));
+  EXPECT_EQ(value, "mixed");
+}

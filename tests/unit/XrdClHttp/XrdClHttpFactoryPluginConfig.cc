@@ -6,6 +6,7 @@
 //------------------------------------------------------------------------------
 
 #include "XrdClHttp/XrdClHttpFactory.hh"
+#include "XrdClHttp/XrdClHttpUtil.hh"
 
 #include "XrdCl/XrdClDefaultEnv.hh"
 #include "XrdCl/XrdClEnv.hh"
@@ -40,7 +41,8 @@ private:
         // A shell variable supersedes the files
         static const char *shell[] = {
             "XRD_HTTPSTALLTIMEOUT", "XRD_HTTPNUMTHREADS", "XRD_HTTPCERTFILE",
-            "XRD_HTTPCERTDIR"};
+            "XRD_HTTPCERTDIR", "XRD_HTTPSLOWRATEBYTESSEC", "XRD_HTTPHEADERS",
+            "BEARER_TOKEN", "BEARER_TOKEN_FILE"};
         std::map<std::string, std::string> saved;
         for (auto name : shell) {
             if (auto value = getenv(name)) saved[name] = value;
@@ -48,10 +50,12 @@ private:
         }
 
         // Values of the code: a file supersedes the stall timeout, and no
-        // file gives the directory of the CA certificates
+        // file gives the directory of the CA certificates. The headers of
+        // the code, which xrdcp sets for --header, supersede the files.
         auto env = XrdCl::DefaultEnv::GetEnv();
         env->PutInt("HttpStallTimeout", 99);
         env->PutString("HttpCertDir", "/code/certificates");
+        env->PutString("HttpHeaders", "X-Code: code");
 
         // The plug-in manager gives the file of the directory with the
         // highest priority first
@@ -61,6 +65,9 @@ private:
             {"enable", "true"},
             {"HttpStallTimeout", "42"},
             {"XRD_HTTPCERTFILE", "/first/ca-bundle.crt"},
+            {"BEARER_TOKEN_FILE", "/first/token"},
+            // An empty value counts as no value
+            {"HttpSlowRateBytesSec", ""},
         };
         const std::map<std::string, std::string> second{
             {"url", "http://*;dav://*;davs://*"},
@@ -69,6 +76,10 @@ private:
             {"httpstalltimeout", "7"},
             {"HttpCertFile", "/second/ca-bundle.crt"},
             {"HttpNumThreads", "3"},
+            {"BearerTokenFile", "/second/token"},
+            {"bearertoken", "second-token"},
+            {"HttpHeaders", "X-File: second"},
+            {"HttpSlowRateBytesSec", "1000"},
         };
 
         std::unique_ptr<Factory> factory1(static_cast<Factory *>(XrdClGetPlugIn(&first)));
@@ -107,6 +118,30 @@ TEST_F(FactoryPluginConfigTest, KeepsAValueOfTheCodeThatNoFileGives)
     std::string cert_dir;
     ASSERT_TRUE(XrdCl::DefaultEnv::GetEnv()->GetString("HttpCertDir", cert_dir));
     EXPECT_EQ(cert_dir, "/code/certificates");
+}
+
+TEST_F(FactoryPluginConfigTest, TakesTheValueOfALaterFileForAnEmptyValue)
+{
+    int slow_rate = 0;
+    ASSERT_TRUE(XrdCl::DefaultEnv::GetEnv()->GetInt("HttpSlowRateBytesSec", slow_rate));
+    EXPECT_EQ(slow_rate, 1000);
+}
+
+TEST_F(FactoryPluginConfigTest, ReadsTheTokenSettingsFromTheFiles)
+{
+    std::string token_file;
+    ASSERT_TRUE(XrdCl::DefaultEnv::GetEnv()->GetString("BearerTokenFile", token_file));
+    EXPECT_EQ(token_file, "/first/token");
+
+    // The token comes before the token file
+    EXPECT_EQ(XrdClHttp::GetBearerToken(nullptr), "second-token");
+}
+
+TEST_F(FactoryPluginConfigTest, KeepsTheHeadersOfTheCode)
+{
+    std::string headers;
+    ASSERT_TRUE(XrdCl::DefaultEnv::GetEnv()->GetString("HttpHeaders", headers));
+    EXPECT_EQ(headers, "X-Code: code");
 }
 
 }

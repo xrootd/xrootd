@@ -88,12 +88,16 @@ private:
             {"XrdClS3aAccessKeyLocation", Path("access.a")},
             {"XrdClS3aSecretKeyLocation", Path("secret.a")},
             {"xrdcls3bbucketname", "bucket-b"},
+            // An empty value counts as no value
+            {"XrdClS3MkdirSentinel", ""},
         };
         const std::map<std::string, std::string> second{
             {"url", "s3://*"},
             {"lib", "libXrdClS3.so"},
             {"enable", "true"},
             {"XrdClS3UrlStyle", "path"},
+            // The name of the setting, after its shell name in the first file
+            {"XrdClS3Endpoint", "s3.other.org"},
             {"XrdClS3AccessKeyLocation", Path("access")},
             {"XrdClS3SecretKeyLocation", Path("secret")},
         };
@@ -124,7 +128,8 @@ private:
 TEST_F(FactoryPluginConfigTest, KeepsTheFirstValueOfAKeyInSeveralFiles)
 {
     // virtual from the first file, not path from the second, and the
-    // endpoint under the name of its shell variable
+    // endpoint of the first file under the name of its shell variable, not
+    // the endpoint of the second file under the name of the setting
     std::string https_url;
     auto st = Factory::GenerateHttpUrl("s3://mybucket/key", https_url, nullptr);
     ASSERT_TRUE(st.IsOK()) << st.ToStr();
@@ -142,6 +147,7 @@ TEST_F(FactoryPluginConfigTest, ReadsAListOfBucketsSeparatedByCommas)
     EXPECT_EQ(Keys("bucket-b"), ":");
 }
 
+// The first file gives the sentinel with an empty value
 TEST_F(FactoryPluginConfigTest, KeepsAValueOfTheCodeThatNoFileGives)
 {
     EXPECT_EQ(Factory::GetMkdirSentinel(), ".code-sentinel");
