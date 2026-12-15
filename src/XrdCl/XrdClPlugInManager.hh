@@ -103,7 +103,11 @@ namespace XrdCl
       //! can be the name of the setting, for example HttpCertFile or
       //! XrdClS3Endpoint, or the name of its shell variable, for example
       //! XRD_HTTPCERTFILE or XRDCLS3_ENDPOINT, in any case. The shell
-      //! variable supersedes the file.
+      //! variable supersedes the file. These settings apply to the whole
+      //! process, not to the URLs of the file. When several files load
+      //! the same library, the first value of each key stays, in the
+      //! order of the directories and of the files. The plug-in reads the
+      //! settings when it makes the first file or filesystem.
       //!
       //! The first directory with a setting for a URL decides it, and the
       //! directories after it cannot change it. This applies to disabled
