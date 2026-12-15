@@ -68,24 +68,28 @@ namespace XrdCl
                            std::string                               &value,
                            const std::string                         &defaultValue )
   {
-    // A value already stored in the environment, for example by PutString,
-    // takes precedence over the shell and the plug-in configuration.
-    if( GetString( key, value ) && !value.empty() )
-      return true;
-
+    // The shell variable takes precedence, as for the settings of XrdCl.
+    // ImportString does not change the entry when the variable is not set.
     if( !shellKey.empty() && ImportString( key, shellKey ) &&
         GetString( key, value ) && !value.empty() )
       return true;
 
+    // Then the plug-in file, which supersedes a value set in the code
     if( pluginConfig )
     {
-      value = GetPluginConfigValue( *pluginConfig, key );
-      if( !value.empty() )
+      const std::string fileValue = GetPluginConfigValue( *pluginConfig, key );
+      if( !fileValue.empty() )
       {
-        PutString( key, value );
+        PutString( key, fileValue );
+        value = fileValue;
         return true;
       }
     }
+
+    // Then a value already stored in the environment, for example by
+    // PutString
+    if( GetString( key, value ) && !value.empty() )
+      return true;
 
     value = defaultValue;
     return false;
@@ -100,16 +104,15 @@ namespace XrdCl
                         int                                       &value,
                         int                                        defaultValue )
   {
-    // A value already stored in the environment, for example by PutInt,
-    // takes precedence over the shell and the plug-in configuration.
-    if( GetInt( key, value ) )
-      return true;
-
+    // The shell variable takes precedence, as for the settings of XrdCl.
+    // ImportInt does not change the entry when the variable is not set.
     if( !shellKey.empty() && ImportInt( key, shellKey ) )
     {
       GetInt( key, value );
       return true;
     }
+
+    // Then the plug-in file, which supersedes a value set in the code
 
     if( pluginConfig )
     {
@@ -134,6 +137,10 @@ namespace XrdCl
                     strValue.c_str(), key.c_str(), strValue.c_str() );
       }
     }
+
+    // Then a value already stored in the environment, for example by PutInt
+    if( GetInt( key, value ) )
+      return true;
 
     value = defaultValue;
     PutInt( key, defaultValue );

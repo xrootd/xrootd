@@ -161,10 +161,16 @@ namespace XrdCl
       //------------------------------------------------------------------------
       //! Resolve a string setting.
       //!
-      //! An existing non-empty entry is kept. Otherwise the value comes
-      //! from the shell variable, then the plug-in configuration, then
-      //! @a defaultValue. A shell or plug-in value is stored under @a key.
-      //! @a defaultValue is written only to @a value.
+      //! The value comes from the first of these sources which gives a
+      //! non-empty value:
+      //!   1. the shell variable @a shellKey,
+      //!   2. the plug-in configuration,
+      //!   3. an entry already stored under @a key, for example by
+      //!      PutString,
+      //!   4. @a defaultValue.
+      //! As for the other settings of XrdCl, the shell and the files
+      //! supersede a value set in the code. A shell or plug-in value is
+      //! stored under @a key. @a defaultValue is written only to @a value.
       //! @param key          : environment key to store the resolved value
       //!                       under
       //! @param shellKey     : shell environment variable to import from;
@@ -189,10 +195,16 @@ namespace XrdCl
       //------------------------------------------------------------------------
       //! Resolve an integer setting.
       //!
-      //! An existing entry is kept, including zero. Otherwise the value
-      //! comes from the shell variable, then the plug-in configuration,
-      //! then @a defaultValue. A shell, plug-in, or default value is
-      //! stored under @a key.
+      //! The value comes from the first of these sources which gives a
+      //! value:
+      //!   1. the shell variable @a shellKey,
+      //!   2. the plug-in configuration,
+      //!   3. an entry already stored under @a key, also zero, for
+      //!      example by PutInt,
+      //!   4. @a defaultValue.
+      //! As for the other settings of XrdCl, the shell and the files
+      //! supersede a value set in the code. A shell, plug-in, or default
+      //! value is stored under @a key.
       //! @param key          : environment key to store the resolved value
       //!                       under
       //! @param shellKey     : shell environment variable to import from;
