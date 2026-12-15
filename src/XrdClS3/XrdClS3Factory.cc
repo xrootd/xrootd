@@ -731,6 +731,23 @@ Factory::GetBucketFromHttpsUrl(const std::string &url) {
         if (hostname.empty()) {
             return {};
         }
+        if (m_endpoint.empty()) {
+            // GenerateHttpUrl takes the host of the S3 URL as the endpoint,
+            // thus the host is <bucket>.[<region>.]<host of the S3 URL>.
+            // Without a region, the end of the bucket is not known: take the
+            // first label, thus a bucket with a dot in its name is not found.
+            if (!m_region.empty()) {
+                auto loc = hostname.find("." + m_region + ".");
+                if (loc != std::string::npos) {
+                    return std::string(hostname.substr(0, loc));
+                }
+            }
+            auto loc = hostname.find('.');
+            if (loc == std::string::npos) {
+                return {};
+            }
+            return std::string(hostname.substr(0, loc));
+        }
         auto test_endpoint = "." + m_endpoint;
         if (!m_region.empty()) test_endpoint = "." + m_region + test_endpoint;
         auto loc = hostname.rfind(test_endpoint);
