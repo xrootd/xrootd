@@ -374,18 +374,21 @@ namespace XrdCl
 
     for( it = config.begin(); it != config.end(); ++it )
       log->Dump( UtilityMsg, "[Global config] \"%s\" = \"%s\"",
-                 it->first.c_str(), it->second.c_str() );
+                 it->first.c_str(),
+                 LogValue( it->first, it->second ).c_str() );
 
     for( it = userConfig.begin(); it != userConfig.end(); ++it )
     {
       config[it->first] = it->second;
       log->Dump( UtilityMsg, "[User config] \"%s\" = \"%s\"",
-                 it->first.c_str(), it->second.c_str() );
+                 it->first.c_str(),
+                 LogValue( it->first, it->second ).c_str() );
     }
 
     for( it = config.begin(); it != config.end(); ++it )
       log->Debug( UtilityMsg, "[Effective config] \"%s\" = \"%s\"",
-                  it->first.c_str(), it->second.c_str() );
+                  it->first.c_str(),
+                  LogValue( it->first, it->second ).c_str() );
 
     //--------------------------------------------------------------------------
     // Monitoring settings

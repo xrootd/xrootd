@@ -155,6 +155,19 @@ namespace XrdCl
       static std::string UnifyKey( std::string key );
 
       //------------------------------------------------------------------------
+      //! The value of a setting for the log. The value of a secret setting,
+      //! for example a token, is "REDACTED", as obfuscateAuth writes it.
+      //! The secret settings are BearerToken and HttpHeaders, which can hold
+      //! an Authorization header, under their names and the names of their
+      //! shell variables, in any case.
+      //! @param key   : name of the setting, or of its shell variable
+      //! @param value : value of the setting
+      //! @return      : @a value, or "REDACTED" for a secret setting
+      //------------------------------------------------------------------------
+      static std::string LogValue( const std::string &key,
+                                   const std::string &value );
+
+      //------------------------------------------------------------------------
       //! Look up a value in a plug-in configuration map.
       //! Keys are matched case-insensitively after applying UnifyKey().
       //! @param pluginConfig : settings from a client.plugins.d entry

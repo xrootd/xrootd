@@ -96,6 +96,21 @@ namespace XrdCl
   }
 
   //----------------------------------------------------------------------------
+  // The value of a setting for the log
+  //----------------------------------------------------------------------------
+  std::string Env::LogValue( const std::string &key, const std::string &value )
+  {
+    // The unified names of the settings and of their shell variables
+    static const char *secrets[] = { "bearertoken", "bearer_token",
+                                     "httpheaders" };
+    const std::string unified = UnifyKey( key );
+    for( const char *secret : secrets )
+      if( unified == secret )
+        return "REDACTED";
+    return value;
+  }
+
+  //----------------------------------------------------------------------------
   // Look up a value in a plug-in configuration map
   //----------------------------------------------------------------------------
   std::string Env::GetPluginConfigValue(
@@ -253,7 +268,8 @@ namespace XrdCl
     }
     log->Debug( UtilityMsg,
                 "Env: overriding entry: %s=\"%s\" with \"%s\"",
-                key.c_str(), it->second.first.c_str(), value.c_str() );
+                key.c_str(), LogValue( key, it->second.first ).c_str(),
+                LogValue( key, value ).c_str() );
     pStringMap[key] = std::make_pair( value, false );
     return true;
   }
@@ -448,7 +464,8 @@ namespace XrdCl
 
     Log *log = DefaultEnv::GetLog();
     log->Info( UtilityMsg, "Env: Importing from shell %s=%s as %s",
-               shellKey.c_str(), value.c_str(), key.c_str() );
+               shellKey.c_str(), LogValue( key, value ).c_str(),
+               key.c_str() );
     pStringMap[key] = std::make_pair( value, true );
     return true;
   }
