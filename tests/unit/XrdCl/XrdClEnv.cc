@@ -132,27 +132,27 @@ TEST_F(EnvTest, UnifyKeyIgnoresTheCaseAndTheXrdPrefix) {
 
 // The shell, then the plug-in file, then a value of the code, then the default
 TEST_F(EnvTest, ResolveStringTakesTheFirstSourceWithAValue) {
-  const std::map<std::string, std::string> file{
-      {"res_shell", "file"}, {"RES_FILE", "file"}};
+  const Env::PluginConfigs files{{
+      {"res_shell", "file"}, {"RES_FILE", "file"}}};
   std::string value;
 
   setenv("XRD_TEST_RES_SHELL", "shell", 1);
   e.PutString("res_shell", "code");
-  EXPECT_TRUE(e.ResolveString("res_shell", "XRD_TEST_RES_SHELL", &file, value, "default"));
+  EXPECT_TRUE(e.ResolveString("res_shell", "XRD_TEST_RES_SHELL", &files, value, "default"));
   EXPECT_EQ(value, "shell");
   unsetenv("XRD_TEST_RES_SHELL");
 
   e.PutString("res_file", "code");
-  EXPECT_TRUE(e.ResolveString("res_file", "XRD_TEST_RES_FILE", &file, value, "default"));
+  EXPECT_TRUE(e.ResolveString("res_file", "XRD_TEST_RES_FILE", &files, value, "default"));
   EXPECT_EQ(value, "file");
   EXPECT_TRUE(e.GetString("res_file", value));
   EXPECT_EQ(value, "file");
 
   e.PutString("res_code", "code");
-  EXPECT_TRUE(e.ResolveString("res_code", "XRD_TEST_RES_CODE", &file, value, "default"));
+  EXPECT_TRUE(e.ResolveString("res_code", "XRD_TEST_RES_CODE", &files, value, "default"));
   EXPECT_EQ(value, "code");
 
-  EXPECT_FALSE(e.ResolveString("res_default", "XRD_TEST_RES_DEFAULT", &file, value, "default"));
+  EXPECT_FALSE(e.ResolveString("res_default", "XRD_TEST_RES_DEFAULT", &files, value, "default"));
   EXPECT_EQ(value, "default");
   EXPECT_TRUE(e.GetString("res_default", value));
   EXPECT_EQ(value, "default");
@@ -162,43 +162,43 @@ TEST_F(EnvTest, ResolveStringTakesTheFirstSourceWithAValue) {
 }
 
 TEST_F(EnvTest, ResolveIntTakesTheFirstSourceWithAValue) {
-  const std::map<std::string, std::string> file{
-      {"res_int_shell", "2"}, {"res_int_file", "0x10"}, {"res_int_big", "4294967304"}};
+  const Env::PluginConfigs files{{
+      {"res_int_shell", "2"}, {"res_int_file", "0x10"}, {"res_int_big", "4294967304"}}};
   int value = 0;
 
   setenv("XRD_TEST_RES_INT_SHELL", "1", 1);
   e.PutInt("res_int_shell", 3);
-  EXPECT_TRUE(e.ResolveInt("res_int_shell", "XRD_TEST_RES_INT_SHELL", &file, value, 4));
+  EXPECT_TRUE(e.ResolveInt("res_int_shell", "XRD_TEST_RES_INT_SHELL", &files, value, 4));
   EXPECT_EQ(value, 1);
   unsetenv("XRD_TEST_RES_INT_SHELL");
 
   e.PutInt("res_int_file", 3);
-  EXPECT_TRUE(e.ResolveInt("res_int_file", "XRD_TEST_RES_INT_FILE", &file, value, 4));
+  EXPECT_TRUE(e.ResolveInt("res_int_file", "XRD_TEST_RES_INT_FILE", &files, value, 4));
   EXPECT_EQ(value, 16);
 
   // A stored zero is a value
   e.PutInt("res_int_code", 0);
-  EXPECT_TRUE(e.ResolveInt("res_int_code", "XRD_TEST_RES_INT_CODE", &file, value, 4));
+  EXPECT_TRUE(e.ResolveInt("res_int_code", "XRD_TEST_RES_INT_CODE", &files, value, 4));
   EXPECT_EQ(value, 0);
 
-  EXPECT_FALSE(e.ResolveInt("res_int_default", "XRD_TEST_RES_INT_DEFAULT", &file, value, 4));
+  EXPECT_FALSE(e.ResolveInt("res_int_default", "XRD_TEST_RES_INT_DEFAULT", &files, value, 4));
   EXPECT_EQ(value, 4);
   EXPECT_TRUE(e.GetInt("res_int_default", value));
   EXPECT_EQ(value, 4);
 
   // A number of the file out of the range of int is not used
-  EXPECT_FALSE(e.ResolveInt("res_int_big", "XRD_TEST_RES_INT_BIG", &file, value, 4));
+  EXPECT_FALSE(e.ResolveInt("res_int_big", "XRD_TEST_RES_INT_BIG", &files, value, 4));
   EXPECT_EQ(value, 4);
 }
 
 TEST_F(EnvTest, ResolveFindsAPluginKeyByTheNameOfTheShellVariable) {
-  const std::map<std::string, std::string> file{
-      {"XRDCLS3_TESTENDPOINT", "s3.example.org"}, {"xrd_TESTCASE", "any case"}};
+  const Env::PluginConfigs files{{
+      {"XRDCLS3_TESTENDPOINT", "s3.example.org"}, {"xrd_TESTCASE", "any case"}}};
   std::string value;
 
-  EXPECT_TRUE(e.ResolveString("XrdClS3TestEndpoint", "XRDCLS3_TESTENDPOINT", &file, value));
+  EXPECT_TRUE(e.ResolveString("XrdClS3TestEndpoint", "XRDCLS3_TESTENDPOINT", &files, value));
   EXPECT_EQ(value, "s3.example.org");
 
-  EXPECT_TRUE(e.ResolveString("TestCase", "", &file, value));
+  EXPECT_TRUE(e.ResolveString("TestCase", "", &files, value));
   EXPECT_EQ(value, "any case");
 }

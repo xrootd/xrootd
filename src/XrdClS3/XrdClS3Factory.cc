@@ -48,7 +48,7 @@ std::string Factory::m_endpoint = "";
 std::string Factory::m_service = "s3";
 std::string Factory::m_region = "";
 std::string Factory::m_url_style = "path";
-std::map<std::string, std::string> Factory::m_plugin_config;
+XrdCl::Env::PluginConfigs Factory::m_plugin_configs;
 std::mutex Factory::m_plugin_config_mutex;
 std::string Factory::m_mkdir_sentinel;
 Factory::Credentials Factory::m_default_creds;
@@ -357,28 +357,25 @@ Factory::ExtractHostname(const std::string_view url) {
 void
 Factory::SetPluginConfig(const std::map<std::string, std::string> &config)
 {
-    // Several files can load the library. The plug-in manager reads the
-    // directories with the highest priority first, thus the first value
-    // of a key stays. The keys are unified, so that the case of a key
-    // does not change which file wins.
+    // Several files can load the library. Keep them apart, in the order
+    // of the plug-in manager: a file can name a setting in several ways,
+    // and the first file which gives the setting decides it.
     std::lock_guard lock(m_plugin_config_mutex);
-    for (const auto &[key, value] : config) {
-        m_plugin_config.emplace(XrdCl::Env::UnifyKey(key), value);
-    }
+    m_plugin_configs.push_back(config);
 }
 
 void
 Factory::InitS3Config()
 {
     auto env = XrdCl::DefaultEnv::GetEnv();
-    env->ResolveString("XrdClS3MkdirSentinel", "XRDCLS3_MKDIRSENTINEL", &m_plugin_config, m_mkdir_sentinel, ".xrdcls3.dirsentinel");
-    env->ResolveString("XrdClS3Endpoint", "XRDCLS3_ENDPOINT", &m_plugin_config, m_endpoint, "");
-    env->ResolveString("XrdClS3UrlStyle", "XRDCLS3_URLSTYLE", &m_plugin_config, m_url_style, "path");
-    env->ResolveString("XrdClS3Region", "XRDCLS3_REGION", &m_plugin_config, m_region, "");
+    env->ResolveString("XrdClS3MkdirSentinel", "XRDCLS3_MKDIRSENTINEL", &m_plugin_configs, m_mkdir_sentinel, ".xrdcls3.dirsentinel");
+    env->ResolveString("XrdClS3Endpoint", "XRDCLS3_ENDPOINT", &m_plugin_configs, m_endpoint, "");
+    env->ResolveString("XrdClS3UrlStyle", "XRDCLS3_URLSTYLE", &m_plugin_configs, m_url_style, "path");
+    env->ResolveString("XrdClS3Region", "XRDCLS3_REGION", &m_plugin_configs, m_region, "");
     std::string access_key;
-    env->ResolveString("XrdClS3AccessKeyLocation", "XRDCLS3_ACCESSKEYLOCATION", &m_plugin_config, access_key, "");
+    env->ResolveString("XrdClS3AccessKeyLocation", "XRDCLS3_ACCESSKEYLOCATION", &m_plugin_configs, access_key, "");
     std::string secret_key;
-    env->ResolveString("XrdClS3SecretKeyLocation", "XRDCLS3_SECRETKEYLOCATION", &m_plugin_config, secret_key, "");
+    env->ResolveString("XrdClS3SecretKeyLocation", "XRDCLS3_SECRETKEYLOCATION", &m_plugin_configs, secret_key, "");
     if (!access_key.empty() && !secret_key.empty()) {
         m_default_creds = {access_key, secret_key};
     } else if (access_key.empty() && secret_key.empty()) {
@@ -391,7 +388,7 @@ Factory::InitS3Config()
 
     // Parse the per-bucket configuration of credentials.
     std::string bucket_configs;
-    env->ResolveString("XrdClS3BucketConfigs", "XRDCLS3_BUCKETCONFIGS", &m_plugin_config, bucket_configs, "");
+    env->ResolveString("XrdClS3BucketConfigs", "XRDCLS3_BUCKETCONFIGS", &m_plugin_configs, bucket_configs, "");
     if (!bucket_configs.empty()) {
         // The names are separated by commas or white space. A line of a
         // plug-in file cannot contain a newline.
@@ -402,17 +399,17 @@ Factory::InitS3Config()
             auto name = TrimView(config_name);
             auto bucket_name_key = std::string("XrdClS3") + std::string(name) + "BucketName";
             std::string bucket_name_val;
-            if (!env->ResolveString(bucket_name_key, "", &m_plugin_config, bucket_name_val, "") || bucket_name_val.empty()) {
+            if (!env->ResolveString(bucket_name_key, "", &m_plugin_configs, bucket_name_val, "") || bucket_name_val.empty()) {
                 m_log->Warning(kLogXrdClS3, "Per-bucket config includes entry '%s' but XrdClS3%sBucketName is not set", std::string(name).c_str(), std::string(name).c_str());
                 continue;
             }
             auto access_key_location_key = std::string("XrdClS3") + std::string(name) + "AccessKeyLocation";
             std::string access_key_location_val;
-            auto has_access_key = env->ResolveString(access_key_location_key, "", &m_plugin_config, access_key_location_val, "") && !access_key_location_val.empty();
+            auto has_access_key = env->ResolveString(access_key_location_key, "", &m_plugin_configs, access_key_location_val, "") && !access_key_location_val.empty();
 
             auto secret_key_location_key = std::string("XrdClS3") + std::string(name) + "SecretKeyLocation";
             std::string secret_key_location_val;
-            auto has_secret_key = env->ResolveString(secret_key_location_key, "", &m_plugin_config, secret_key_location_val, "") && !secret_key_location_val.empty();
+            auto has_secret_key = env->ResolveString(secret_key_location_key, "", &m_plugin_configs, secret_key_location_val, "") && !secret_key_location_val.empty();
 
             if (has_access_key && has_secret_key) {
                 m_bucket_location_map[bucket_name_val] = {access_key_location_val, secret_key_location_val};

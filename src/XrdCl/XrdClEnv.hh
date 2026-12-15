@@ -22,6 +22,7 @@
 #include <map>
 #include <string>
 #include <utility>
+#include <vector>
 #include <algorithm>
 
 #include "XrdSys/XrdSysPthread.hh"
@@ -139,6 +140,13 @@ namespace XrdCl
       bool GetDefaultStringValue( const std::string &key, std::string &value );
 
       //------------------------------------------------------------------------
+      //! The settings of the plug-in files in client.plugins.d which load
+      //! one library: one map for each file, in the order in which the
+      //! plug-in manager reads the files
+      //------------------------------------------------------------------------
+      using PluginConfigs = std::vector<std::map<std::string, std::string>>;
+
+      //------------------------------------------------------------------------
       //! Normalize a configuration key for case-insensitive lookup.
       //! The key is lowercased and a leading "xrd_" prefix is removed.
       //! @param key : configuration key to normalize
@@ -164,35 +172,38 @@ namespace XrdCl
       //! The value comes from the first of these sources which gives a
       //! non-empty value:
       //!   1. the shell variable @a shellKey,
-      //!   2. the plug-in configuration,
+      //!   2. the plug-in files,
       //!   3. an entry already stored under @a key, for example by
       //!      PutString,
       //!   4. @a defaultValue.
       //! As for the other settings of XrdCl, the shell and the files
       //! supersede a value set in the code. A shell, plug-in, or default
       //! value is stored under @a key.
-      //! @param key          : environment key to store the resolved value
-      //!                       under
-      //! @param shellKey     : shell environment variable to import from;
-      //!                       may be empty to skip shell lookup
-      //! @param pluginConfig : optional map of plug-in settings from
-      //!                       client.plugins.d; may be null. A key of
-      //!                       the map can be @a key or @a shellKey, in
-      //!                       any case
-      //! @param value        : output parameter, receives the resolved
-      //!                       value
-      //! @param defaultValue : fallback value when no earlier source
-      //!                       provides a setting
-      //! @return             : true if @a value came from an existing
-      //!                       entry, the shell, or the plug-in
-      //!                       configuration, false if @a defaultValue
-      //!                       was used
+      //! @param key           : environment key to store the resolved value
+      //!                        under
+      //! @param shellKey      : shell environment variable to import from;
+      //!                        may be empty to skip shell lookup
+      //! @param pluginConfigs : optional settings of the plug-in files;
+      //!                        may be null. The first file which gives
+      //!                        the setting with a non-empty value
+      //!                        decides it. A file can name the setting
+      //!                        @a key or @a shellKey, in any case. When
+      //!                        one file gives it under several names,
+      //!                        the first name in byte order wins and a
+      //!                        warning is logged
+      //! @param value         : output parameter, receives the resolved
+      //!                        value
+      //! @param defaultValue  : fallback value when no earlier source
+      //!                        provides a setting
+      //! @return              : true if @a value came from an existing
+      //!                        entry, the shell, or a plug-in file, false
+      //!                        if @a defaultValue was used
       //------------------------------------------------------------------------
-      bool ResolveString( const std::string                         &key,
-                          const std::string                         &shellKey,
-                          const std::map<std::string, std::string> *pluginConfig,
-                          std::string                               &value,
-                          const std::string                         &defaultValue = "" );
+      bool ResolveString( const std::string   &key,
+                          const std::string   &shellKey,
+                          const PluginConfigs *pluginConfigs,
+                          std::string         &value,
+                          const std::string   &defaultValue = "" );
 
       //------------------------------------------------------------------------
       //! Resolve an integer setting.
@@ -200,35 +211,38 @@ namespace XrdCl
       //! The value comes from the first of these sources which gives a
       //! value:
       //!   1. the shell variable @a shellKey,
-      //!   2. the plug-in configuration,
+      //!   2. the plug-in files,
       //!   3. an entry already stored under @a key, also zero, for
       //!      example by PutInt,
       //!   4. @a defaultValue.
       //! As for the other settings of XrdCl, the shell and the files
       //! supersede a value set in the code. A shell, plug-in, or default
       //! value is stored under @a key.
-      //! @param key          : environment key to store the resolved value
-      //!                       under
-      //! @param shellKey     : shell environment variable to import from;
-      //!                       may be empty to skip shell lookup
-      //! @param pluginConfig : optional map of plug-in settings from
-      //!                       client.plugins.d; may be null. A key of
-      //!                       the map can be @a key or @a shellKey, in
-      //!                       any case
-      //! @param value        : output parameter, receives the resolved
-      //!                       value
-      //! @param defaultValue : fallback value when no earlier source
-      //!                       provides a setting
-      //! @return             : true if @a value came from an existing
-      //!                       entry, the shell, or the plug-in
-      //!                       configuration, false if @a defaultValue
-      //!                       was used
+      //! @param key           : environment key to store the resolved value
+      //!                        under
+      //! @param shellKey      : shell environment variable to import from;
+      //!                        may be empty to skip shell lookup
+      //! @param pluginConfigs : optional settings of the plug-in files;
+      //!                        may be null. The first file which gives
+      //!                        the setting with a non-empty value
+      //!                        decides it. A file can name the setting
+      //!                        @a key or @a shellKey, in any case. When
+      //!                        one file gives it under several names,
+      //!                        the first name in byte order wins and a
+      //!                        warning is logged
+      //! @param value         : output parameter, receives the resolved
+      //!                        value
+      //! @param defaultValue  : fallback value when no earlier source
+      //!                        provides a setting
+      //! @return              : true if @a value came from an existing
+      //!                        entry, the shell, or a plug-in file, false
+      //!                        if @a defaultValue was used
       //------------------------------------------------------------------------
-      bool ResolveInt( const std::string                         &key,
-                       const std::string                         &shellKey,
-                       const std::map<std::string, std::string> *pluginConfig,
-                       int                                       &value,
-                       int                                        defaultValue = 0 );
+      bool ResolveInt( const std::string   &key,
+                       const std::string   &shellKey,
+                       const PluginConfigs *pluginConfigs,
+                       int                 &value,
+                       int                  defaultValue = 0 );
 
       //------------------------------------------------------------------------
       // Lock the environment for writing

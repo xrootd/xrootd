@@ -55,7 +55,7 @@ Factory::GetHeaderTimeoutWithDefault(time_t oper_timeout)
 }
 
 bool Factory::m_initialized = false;
-std::map<std::string, std::string> Factory::m_plugin_config;
+XrdCl::Env::PluginConfigs Factory::m_plugin_configs;
 std::mutex Factory::m_plugin_config_mutex;
 std::shared_ptr<XrdClHttp::HandlerQueue> Factory::m_queue;
 XrdCl::Log *Factory::m_log = nullptr;
@@ -98,7 +98,7 @@ Factory::Initialize()
 
         // The location for the client to write the statistics file; this will be dropped
         // atomically every ~5 seconds and is meant to be complementary to the future g-stream.
-        env->ResolveString("HttpStatisticsLocation", "XRD_HTTPSTATISTICSLOCATION", &m_plugin_config, m_stats_location, "");
+        env->ResolveString("HttpStatisticsLocation", "XRD_HTTPSTATISTICSLOCATION", &m_plugin_configs, m_stats_location, "");
         if (!m_stats_location.empty()) {
             m_log->Debug(kLogXrdClHttp, "Will write client statistics to %s", m_stats_location.c_str());
         } else {
@@ -109,16 +109,16 @@ Factory::Initialize()
         // The minimum value we will accept from the request for a header timeout.
         // (i.e., the amount of time the plugin will wait to receive headers from the remote server)
         std::string minimum_header_timeout;
-        env->ResolveString("HttpMinimumHeaderTimeout", "XRD_HTTPMINIMUMHEADERTIMEOUT", &m_plugin_config, minimum_header_timeout, "");
+        env->ResolveString("HttpMinimumHeaderTimeout", "XRD_HTTPMINIMUMHEADERTIMEOUT", &m_plugin_configs, minimum_header_timeout, "");
 
         // The default value of the header timeout (the amount of time the plugin will wait)
         // to receive headers from the remote server.
         std::string default_header_timeout;
-        env->ResolveString("HttpDefaultHeaderTimeout", "XRD_HTTPDEFAULTHEADERTIMEOUT", &m_plugin_config, default_header_timeout, "");
+        env->ResolveString("HttpDefaultHeaderTimeout", "XRD_HTTPDEFAULTHEADERTIMEOUT", &m_plugin_configs, default_header_timeout, "");
 
         // The number of pending operations allowed in the global work queue.
         int max_pending = XrdClHttp::HandlerQueue::GetDefaultMaxPendingOps();
-        env->ResolveInt("HttpMaxPendingOps", "XRD_HTTPMAXPENDINGOPS", &m_plugin_config, max_pending, XrdClHttp::HandlerQueue::GetDefaultMaxPendingOps());
+        env->ResolveInt("HttpMaxPendingOps", "XRD_HTTPMAXPENDINGOPS", &m_plugin_configs, max_pending, XrdClHttp::HandlerQueue::GetDefaultMaxPendingOps());
         if (max_pending <= 0 || max_pending > 10'000'000) {
             m_log->Error(kLogXrdClHttp,
                 "Invalid value for the maximum number of pending operations in the global work queue (%d); using default value of %d",
@@ -132,7 +132,7 @@ Factory::Initialize()
 
         // The number of threads to use for curl operations.
         int num_threads = m_poll_threads;
-        env->ResolveInt("HttpNumThreads", "XRD_HTTPNUMTHREADS", &m_plugin_config, num_threads, m_poll_threads);
+        env->ResolveInt("HttpNumThreads", "XRD_HTTPNUMTHREADS", &m_plugin_configs, num_threads, m_poll_threads);
         if (num_threads <= 0 || num_threads > 1'000) {
             m_log->Error(kLogXrdClHttp, "Invalid value for the number of threads to use for curl operations (%d); using default value of %d", num_threads, m_poll_threads);
             num_threads = m_poll_threads;
@@ -142,7 +142,7 @@ Factory::Initialize()
 
         // The stall timeout to use for transfer operations.
         int stall_timeout = XrdClHttp::CurlOperation::GetDefaultStallTimeout();
-        env->ResolveInt("HttpStallTimeout", "XRD_HTTPSTALLTIMEOUT", &m_plugin_config, stall_timeout, XrdClHttp::CurlOperation::GetDefaultStallTimeout());
+        env->ResolveInt("HttpStallTimeout", "XRD_HTTPSTALLTIMEOUT", &m_plugin_configs, stall_timeout, XrdClHttp::CurlOperation::GetDefaultStallTimeout());
         if (stall_timeout < 0 || stall_timeout > 86'400) {
             m_log->Error(kLogXrdClHttp, "Invalid value for the stall timeout (%d); using default value of %d", stall_timeout, XrdClHttp::CurlOperation::GetDefaultStallTimeout());
             stall_timeout = XrdClHttp::CurlOperation::GetDefaultStallTimeout();
@@ -153,7 +153,7 @@ Factory::Initialize()
 
         // The slow transfer rate, in bytes per second, for timing out slow uploads/downloads.
         int slow_xfer_rate = XrdClHttp::CurlOperation::GetDefaultSlowRateBytesSec();
-        env->ResolveInt("HttpSlowRateBytesSec", "XRD_HTTPSLOWRATEBYTESSEC", &m_plugin_config, slow_xfer_rate, XrdClHttp::CurlOperation::GetDefaultSlowRateBytesSec());
+        env->ResolveInt("HttpSlowRateBytesSec", "XRD_HTTPSLOWRATEBYTESSEC", &m_plugin_configs, slow_xfer_rate, XrdClHttp::CurlOperation::GetDefaultSlowRateBytesSec());
         if (slow_xfer_rate < 0 || slow_xfer_rate > (1024 * 1024 * 1024)) {
             m_log->Error(kLogXrdClHttp, "Invalid value for the slow transfer rate threshold (%d); using default value of %d", slow_xfer_rate, XrdClHttp::CurlOperation::GetDefaultSlowRateBytesSec());
             slow_xfer_rate = XrdClHttp::CurlOperation::GetDefaultSlowRateBytesSec();
@@ -287,14 +287,11 @@ void LogIfSet(XrdCl::Log &log, const std::string &optName, const std::string &va
 void
 Factory::SetPluginConfig(const std::map<std::string, std::string> &config)
 {
-    // Several files can load the library. The plug-in manager reads the
-    // directories with the highest priority first, thus the first value
-    // of a key stays. The keys are unified, so that the case of a key
-    // does not change which file wins.
+    // Several files can load the library. Keep them apart, in the order
+    // of the plug-in manager: a file can name a setting in several ways,
+    // and the first file which gives the setting decides it.
     std::lock_guard lock(m_plugin_config_mutex);
-    for (const auto &[key, value] : config) {
-        m_plugin_config.emplace(XrdCl::Env::UnifyKey(key), value);
-    }
+    m_plugin_configs.push_back(config);
 }
 
 void
@@ -302,20 +299,20 @@ Factory::SetupX509() {
 
     auto env = XrdCl::DefaultEnv::GetEnv();
     std::string cert_file;
-    env->ResolveString("HttpCertFile", "XRD_HTTPCERTFILE", &m_plugin_config, cert_file, "");
+    env->ResolveString("HttpCertFile", "XRD_HTTPCERTFILE", &m_plugin_configs, cert_file, "");
     LogIfSet(*m_log, "HttpCertFile", cert_file);
     std::string cert_dir;
-    env->ResolveString("HttpCertDir", "XRD_HTTPCERTDIR", &m_plugin_config, cert_dir, "");
+    env->ResolveString("HttpCertDir", "XRD_HTTPCERTDIR", &m_plugin_configs, cert_dir, "");
     LogIfSet(*m_log, "HttpCertDir", cert_dir);
     std::string client_cert_file;
-    env->ResolveString("HttpClientCertFile", "XRD_HTTPCLIENTCERTFILE", &m_plugin_config, client_cert_file, "");
+    env->ResolveString("HttpClientCertFile", "XRD_HTTPCLIENTCERTFILE", &m_plugin_configs, client_cert_file, "");
     LogIfSet(*m_log, "HttpClientCertFile", client_cert_file);
     std::string client_key_file;
-    env->ResolveString("HttpClientKeyFile", "XRD_HTTPCLIENTKEYFILE", &m_plugin_config, client_key_file, "");
+    env->ResolveString("HttpClientKeyFile", "XRD_HTTPCLIENTKEYFILE", &m_plugin_configs, client_key_file, "");
     LogIfSet(*m_log, "HttpClientKeyFile", client_key_file);
 
     int disable_proxy = 0;
-    env->ResolveInt("HttpDisableX509", "XRD_HTTPDISABLEX509", &m_plugin_config, disable_proxy, 0);
+    env->ResolveInt("HttpDisableX509", "XRD_HTTPDISABLEX509", &m_plugin_configs, disable_proxy, 0);
 
     std::string filename;
     char *filename_char;

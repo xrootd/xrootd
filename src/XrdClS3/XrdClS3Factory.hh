@@ -21,6 +21,7 @@
 #ifndef XRDCLS3_S3FACTORY_HH
 #define XRDCLS3_S3FACTORY_HH
 
+#include <XrdCl/XrdClEnv.hh>
 #include <XrdCl/XrdClPlugInInterface.hh>
 
 #include <map>
@@ -111,8 +112,9 @@ public:
     }
 
     // Add the settings of a plug-in file in client.plugins.d. When several
-    // files load the library, the first value of each key stays. The
-    // settings are read once, when the first file or filesystem is made.
+    // files load the library, the first file which gives a setting decides
+    // it. The settings are read once, when the first file or filesystem is
+    // made.
     static void SetPluginConfig(const std::map<std::string, std::string> &config);
 
 private:
@@ -138,7 +140,7 @@ private:
     static std::string m_service;
     static std::string m_region;
     static std::string m_url_style;
-    static std::map<std::string, std::string> m_plugin_config;
+    static XrdCl::Env::PluginConfigs m_plugin_configs;
     static std::mutex m_plugin_config_mutex;
 
     // S3 doesn't have the concept of "directories"; if a given name

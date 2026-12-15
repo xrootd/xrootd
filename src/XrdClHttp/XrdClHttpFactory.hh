@@ -21,6 +21,7 @@
 #ifndef XRDCLHTTP_FACTORY_HH
 #define XRDCLHTTP_FACTORY_HH
 
+#include "XrdCl/XrdClEnv.hh"
 #include "XrdCl/XrdClPlugInInterface.hh"
 
 #include <condition_variable>
@@ -53,8 +54,9 @@ public:
     static struct timespec GetHeaderTimeoutWithDefault(time_t oper_timeout);
 
     // Add the settings of a plug-in file in client.plugins.d. When several
-    // files load the library, the first value of each key stays. The
-    // settings are read once, when the first file or filesystem is made.
+    // files load the library, the first file which gives a setting decides
+    // it. The settings are read once, when the first file or filesystem is
+    // made.
     static void SetPluginConfig(const std::map<std::string, std::string> &config);
 
     // Hand off a given curl operation to the factory's worker pool.
@@ -76,7 +78,7 @@ private:
     static void Shutdown();
 
     static bool m_initialized;
-    static std::map<std::string, std::string> m_plugin_config;
+    static XrdCl::Env::PluginConfigs m_plugin_configs;
     static std::mutex m_plugin_config_mutex;
     static std::shared_ptr<XrdClHttp::HandlerQueue> m_queue;
     static XrdCl::Log *m_log;

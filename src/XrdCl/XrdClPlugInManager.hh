@@ -102,21 +102,27 @@ namespace XrdCl
       //! XrdClHttp and XrdClS3 read their settings from these keys. A key
       //! can be the name of the setting, for example HttpCertFile or
       //! XrdClS3Endpoint, or the name of its shell variable, for example
-      //! XRD_HTTPCERTFILE or XRDCLS3_ENDPOINT, in any case. The shell
-      //! variable supersedes the file. These settings apply to the whole
-      //! process, not to the URLs of the file. When several files load
-      //! the same library, the first value of each key stays, in the
-      //! order of the directories and of the files. The plug-in reads the
-      //! settings when it makes the first file or filesystem.
+      //! XRD_HTTPCERTFILE or XRDCLS3_ENDPOINT, in any case. Give each
+      //! setting only once in a file: for two names of one setting, the
+      //! first name in byte order wins, and the plug-in logs a warning.
       //!
-      //! The first directory with a setting for a URL decides it, and the
-      //! directories after it cannot change it. This applies to disabled
-      //! plug-ins as well. Within one directory, the config files are
-      //! processed in alphabetic order, and a setting for a URL found later
-      //! supersedes the previous one. However, only the first enabled
-      //! plug-in for all URLs ('url = *') is loaded. Any setting applied via
-      //! environment or config files supersedes any setting done
-      //! programmatically.
+      //! These settings apply to the whole process, not to the URLs of the
+      //! file. When several files load the same library, the first file
+      //! which gives a setting decides it, in the order of the directories
+      //! above and, within one directory, in alphabetic order. An empty
+      //! value counts as no value. The shell variable supersedes all
+      //! files, and the files supersede client.conf and a value set in the
+      //! code. The plug-in reads the settings when it makes the first file
+      //! or filesystem.
+      //!
+      //! The URLs follow another rule. The first directory with a setting
+      //! for a URL decides it, and the directories after it cannot change
+      //! it. This applies to disabled plug-ins as well. Within one
+      //! directory, the config files are processed in alphabetic order, and
+      //! a setting for a URL found later supersedes the previous one.
+      //! However, only the first enabled plug-in for all URLs ('url = *')
+      //! is loaded. Any setting applied via environment or config files
+      //! supersedes any setting done programmatically.
       //!
       //! The plug-in library must implement the following C function:
       //!

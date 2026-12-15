@@ -29,17 +29,50 @@
 namespace
 {
   //----------------------------------------------------------------------------
-  // The value of a setting in a plug-in file. The file can name the setting
-  // or its shell variable, for example XrdClS3Endpoint or XRDCLS3_ENDPOINT.
+  // The value of a setting in the plug-in files. A file can name the setting
+  // or its shell variable, for example XrdClS3Endpoint or XRDCLS3_ENDPOINT,
+  // in any case. The first file with a non-empty value decides, whatever
+  // name it uses: an empty value counts as no value, as in the shell. Inside
+  // one file, the first name in byte order wins.
   //----------------------------------------------------------------------------
-  std::string GetFileValue( const std::map<std::string, std::string> &config,
-                            const std::string                         &key,
-                            const std::string                         &shellKey )
+  std::string GetFileValue( const XrdCl::Env::PluginConfigs &configs,
+                            const std::string               &key,
+                            const std::string               &shellKey )
   {
-    std::string value = XrdCl::Env::GetPluginConfigValue( config, key );
-    if( value.empty() && !shellKey.empty() )
-      value = XrdCl::Env::GetPluginConfigValue( config, shellKey );
-    return value;
+    const std::string unifiedKey = XrdCl::Env::UnifyKey( key );
+    const std::string unifiedShellKey =
+      shellKey.empty() ? std::string() : XrdCl::Env::UnifyKey( shellKey );
+
+    for( const auto &config : configs )
+    {
+      const std::string *name  = nullptr;
+      const std::string *value = nullptr;
+      for( const auto &entry : config )
+      {
+        if( entry.second.empty() )
+          continue;
+        const std::string unified = XrdCl::Env::UnifyKey( entry.first );
+        if( unified != unifiedKey &&
+            ( unifiedShellKey.empty() || unified != unifiedShellKey ) )
+          continue;
+        if( !value )
+        {
+          name  = &entry.first;
+          value = &entry.second;
+        }
+        else if( entry.second != *value )
+        {
+          // Give only the names: a value can be a secret, such as a token
+          XrdCl::DefaultEnv::GetLog()->Warning( XrdCl::UtilityMsg,
+            "Env: A plug-in file gives %s as %s and as %s with another value, "
+            "using %s", key.c_str(), name->c_str(), entry.first.c_str(),
+            name->c_str() );
+        }
+      }
+      if( value )
+        return *value;
+    }
+    return "";
   }
 }
 
@@ -81,11 +114,11 @@ namespace XrdCl
   //----------------------------------------------------------------------------
   // Resolve a string setting
   //----------------------------------------------------------------------------
-  bool Env::ResolveString( const std::string                         &key,
-                           const std::string                         &shellKey,
-                           const std::map<std::string, std::string> *pluginConfig,
-                           std::string                               &value,
-                           const std::string                         &defaultValue )
+  bool Env::ResolveString( const std::string   &key,
+                           const std::string   &shellKey,
+                           const PluginConfigs *pluginConfigs,
+                           std::string         &value,
+                           const std::string   &defaultValue )
   {
     // The shell variable takes precedence, as for the settings of XrdCl.
     // ImportString does not change the entry when the variable is not set.
@@ -93,10 +126,10 @@ namespace XrdCl
         GetString( key, value ) && !value.empty() )
       return true;
 
-    // Then the plug-in file, which supersedes a value set in the code
-    if( pluginConfig )
+    // Then the plug-in files, which supersede a value set in the code
+    if( pluginConfigs )
     {
-      const std::string fileValue = GetFileValue( *pluginConfig, key,
+      const std::string fileValue = GetFileValue( *pluginConfigs, key,
                                                   shellKey );
       if( !fileValue.empty() )
       {
@@ -121,11 +154,11 @@ namespace XrdCl
   //----------------------------------------------------------------------------
   // Resolve an integer setting
   //----------------------------------------------------------------------------
-  bool Env::ResolveInt( const std::string                         &key,
-                        const std::string                         &shellKey,
-                        const std::map<std::string, std::string> *pluginConfig,
-                        int                                       &value,
-                        int                                        defaultValue )
+  bool Env::ResolveInt( const std::string   &key,
+                        const std::string   &shellKey,
+                        const PluginConfigs *pluginConfigs,
+                        int                 &value,
+                        int                  defaultValue )
   {
     // The shell variable takes precedence, as for the settings of XrdCl.
     // ImportInt does not change the entry when the variable is not set.
@@ -135,11 +168,11 @@ namespace XrdCl
       return true;
     }
 
-    // Then the plug-in file, which supersedes a value set in the code
+    // Then the plug-in files, which supersede a value set in the code
 
-    if( pluginConfig )
+    if( pluginConfigs )
     {
-      const auto strValue = GetFileValue( *pluginConfig, key, shellKey );
+      const auto strValue = GetFileValue( *pluginConfigs, key, shellKey );
       if( !strValue.empty() )
       {
         int intValue = 0;
