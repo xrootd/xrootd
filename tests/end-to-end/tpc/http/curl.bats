@@ -226,7 +226,7 @@ server_checksum() {
     local base
     base=$(gstream_base "$MONITOR_RECORDS" HTTP_COPY_202)
     copy pull "$SRC_HTTPS$F" "$DST_HTTPS$F"
-    run -0 wait_for 10 gstream_above "$MONITOR_RECORDS" HTTP_COPY_202 "$base"
+    run -0 wait_for 20 gstream_above "$MONITOR_RECORDS" HTTP_COPY_202 "$base"
 }
 
 @test "a roots copy with the token in BEARER_TOKEN keeps the content" {

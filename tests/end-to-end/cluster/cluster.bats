@@ -225,14 +225,14 @@ servers_of() {
     cp local.dat "$SRV3_DATA/$F"
     base=$(gstream_base "$MONITOR_RECORDS" HTTP_GET_302)
     curl --silent --fail -L -o copy.dat "$METAMAN_HTTP$F"
-    run -0 wait_for 10 gstream_above "$MONITOR_RECORDS" HTTP_GET_302 "$base"
+    run -0 wait_for 20 gstream_above "$MONITOR_RECORDS" HTTP_GET_302 "$base"
 }
 
 @test "the g-stream of a redirector counts the redirect of an HTTP PUT" {
     local base
     base=$(gstream_base "$MONITOR_RECORDS" HTTP_PUT_307)
     curl --silent --fail -L -T local.dat "$MAN2_HTTP$F"
-    run -0 wait_for 10 gstream_above "$MONITOR_RECORDS" HTTP_PUT_307 "$base"
+    run -0 wait_for 20 gstream_above "$MONITOR_RECORDS" HTTP_PUT_307 "$base"
 }
 
 @test "the summary report of a node has the statistics of the HTTP plugin" {

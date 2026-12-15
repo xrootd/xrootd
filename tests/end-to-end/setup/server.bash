@@ -490,13 +490,19 @@ collected() {
 #
 # The sum over the servers of the count of the HTTP counter <key>, for example
 # HTTP_GET_302, in the g-stream records. A server reports the total since its
-# start, and the "sid" of the header of its records tells it apart.
+# start, and the "sid" of the header of its records tells it apart. One
+# datagram can hold more than one report, the older one first, thus the count
+# of a server is the largest of all its reports.
 gstream_count() {
     awk -v key="\"$2\":{\"count\":" '
-        match($0, /"sid":[0-9]+/) && (i = index($0, key)) {
+        match($0, /"sid":[0-9]+/) {
             sid = substr($0, RSTART + 6, RLENGTH - 6)
-            n = substr($0, i + length(key)) + 0
-            if (n > max[sid]) max[sid] = n
+            rest = $0
+            while ((i = index(rest, key))) {
+                rest = substr(rest, i + length(key))
+                n = rest + 0
+                if (n > max[sid]) max[sid] = n
+            }
         }
         END { for (sid in max) total += max[sid]; print total + 0 }' "$1"
 }
@@ -519,6 +525,11 @@ gstream_base() {
 }
 
 # gstream_above <records> <key> <n>: succeed when the count of <key> is above <n>
+#
+# The count of a request comes about 9 s after the request at the latest. The
+# HTTP plugin adds its counters to the g-stream every flush period (3 s). The
+# g-stream checks every 3 s, and sends its records only when the oldest one is
+# 3 whole seconds old. Thus a test waits 20 s, also for a slow host.
 gstream_above() {
     (( $(gstream_count "$1" "$2") > $3 ))
 }
