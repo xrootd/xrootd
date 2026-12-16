@@ -3,8 +3,11 @@ add_bats_tests(connections.bats)
 add_bats_tests(redirector.bats)
 add_bats_tests(export-boundary.bats)
 add_bats_tests(https.bats)
+add_bats_tests(overwrite.bats)
 add_bats_tests(plain.bats)
 add_bats_tests(protocol.bats)
+add_bats_tests(same-file.bats)
+add_bats_tests(same-file-cluster.bats)
 add_bats_tests(timeout.bats)
 
 # copies 3 files of up to 25 GB in 12 ways, which takes minutes in CI
