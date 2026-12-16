@@ -67,7 +67,7 @@ bool XrdClHttp::ParseTimeout(const std::string &duration, struct timespec &resul
             auto value_s = (static_cast<long long>(value)) / 1'000'000;
             ts.tv_sec += value_s;
             value -= value_s * 1'000'000;
-            ts.tv_nsec += value * 1'000'000;
+            ts.tv_nsec += value * 1'000;
         } else if (!strncmp(unit, "ms", 2)) {
             auto value_s = (static_cast<long long>(value)) / 1'000;
             ts.tv_sec += value_s;
@@ -97,7 +97,7 @@ bool XrdClHttp::ParseTimeout(const std::string &duration, struct timespec &resul
             errmsg = "Unit missing from duration: " + duration;
             return false;
         }
-        if (ts.tv_nsec > 1'000'000'000) {
+        if (ts.tv_nsec >= 1'000'000'000) {
             ts.tv_sec += ts.tv_nsec / 1'000'000'000;
             ts.tv_nsec = ts.tv_nsec % 1'000'000'000;
         }
