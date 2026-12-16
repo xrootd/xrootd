@@ -60,6 +60,35 @@ TEST(ParseTimeoutTest, ParsesACompoundDurationAsTheSumOfItsParts) {
     EXPECT_EQ(ts.tv_nsec, 50'000'000);
 }
 
+TEST(ParseTimeoutTest, ParsesMicroseconds) {
+    struct timespec ts;
+    ts.tv_nsec = 0;
+    ts.tv_sec = 0;
+    std::string err;
+    auto result = ParseTimeout("2500us", ts, err);
+    EXPECT_TRUE(result);
+    EXPECT_EQ(err, "");
+    EXPECT_EQ(ts.tv_sec, 0);
+    EXPECT_EQ(ts.tv_nsec, 2'500'000);
+
+    result = ParseTimeout("1500000us", ts, err);
+    EXPECT_TRUE(result);
+    EXPECT_EQ(ts.tv_sec, 1);
+    EXPECT_EQ(ts.tv_nsec, 500'000'000);
+}
+
+TEST(ParseTimeoutTest, CarriesAFullSecondOfNanoseconds) {
+    struct timespec ts;
+    ts.tv_nsec = 0;
+    ts.tv_sec = 0;
+    std::string err;
+    auto result = ParseTimeout("500ms500ms", ts, err);
+    EXPECT_TRUE(result);
+    EXPECT_EQ(err, "");
+    EXPECT_EQ(ts.tv_sec, 1);
+    EXPECT_EQ(ts.tv_nsec, 0);
+}
+
 TEST(ParseTimeoutTest, RejectsANegativeDuration) {
     struct timespec ts;
     ts.tv_nsec = 0;
