@@ -6,9 +6,12 @@
 
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include <stdlib.h>
 #include <unistd.h>
 
 using namespace XrdCl;
@@ -156,6 +159,34 @@ TEST_F(PlugInManagerTest, LowerDirectoryAppliesToTheRemainingURLs)
 
   EXPECT_EQ(manager.GetFactory("root://localhost:1094//file"), nullptr);
   EXPECT_NE(manager.GetFactory("roots://localhost:1094//file"), nullptr);
+}
+
+// Only the first file for all URLs loads its plug-in. The second file must not
+// load the plug-in, because the plug-in takes the settings of its file at the
+// load. The recorder opens the output of its settings at the first CreateFile.
+TEST_F(PlugInManagerTest, SecondDefaultPlugInGivesNoSettings)
+{
+  unsetenv("XRD_RECORDERPATH");
+  const auto first = config_dir / "first.csv", second = config_dir / "second.csv";
+  for (const auto &[name, output] : {std::pair{"1-first.conf", first},
+                                     std::pair{"2-second.conf", second}}) {
+    std::ofstream file(config_dir / name);
+    file << "url = *\n"
+         << "lib = libXrdClRecorder.so\n"
+         << "enable = true\n"
+         << "output = " << output.string() << "\n";
+  }
+
+  PlugInManager manager;
+  process(manager, {config_dir.string()});
+
+  auto *factory = manager.GetFactory("root://localhost:1094//file");
+  ASSERT_NE(factory, nullptr);
+  std::unique_ptr<FilePlugIn> file(factory->CreateFile("root://localhost:1094//file"));
+  ASSERT_NE(file, nullptr);
+
+  EXPECT_TRUE(std::filesystem::exists(first));
+  EXPECT_FALSE(std::filesystem::exists(second));
 }
 
 // Issue #2618: XRD_PLUGINCONFDIR can point to the home directory, which the
