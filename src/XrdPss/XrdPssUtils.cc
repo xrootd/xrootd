@@ -109,7 +109,8 @@ bool XrdPssUtils::Vectorize(char *str, std::vector<char *> &vec, char sep)
           }
        if (!strlen(str)) return false;
        vec.push_back(str);
+       if (!seppos) break;
        str = seppos+1;
-      } while(seppos && *str);
+      } while(*str);
    return true;
 }
