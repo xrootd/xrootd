@@ -62,7 +62,10 @@ CTest registers targets under the `integration.XrdOfs.` prefix:
   recovery and restore authorization attributes on success, denial and exceptions.
 - **`integration.XrdOfs.PrepareMock`** — the Python mock unit tests, including replay after a
   lost acknowledgement and credential-boundary checks.
-The dependent HTTP PR adds loopback HTTP/native and SciTokens fixtures.
+
+The end-to-end HTTP tests are registered separately. `end-to-end.http.tape-prepare`
+uses synthetic authorization and tests the native bridge and legacy handlers.
+`end-to-end.xrdclhttp.tape` exercises the authenticated client with SciTokens.
 
 ## Running
 
