@@ -29,6 +29,8 @@
 
 #include "XrdFfs/XrdFfsDent.hh"
 
+#include <string>
+
 #ifdef __cplusplus
   extern "C" {
 #endif
@@ -182,17 +184,20 @@ int  XrdFfsDent_dentcache_invalid(struct XrdFfsDentcache *cache)
 
 int  XrdFfsDent_dentcache_search(struct XrdFfsDentcache *cache, char *dname, char *dentname)
 {
-    char path[1024]; 
-
-    strcpy(path, dname);
-    if (dentname != NULL && path[strlen(path) -1] != '/') 
-        strcat(path,"/");
-    if (dentname != NULL) strcat(path, dentname);
     if (XrdFfsDent_dentcache_invalid(cache))
         return 0;
-    else if (strlen(cache->dirname) == strlen(path) && strcmp(cache->dirname, path) == 0) 
+
+    std::string path(dname);
+    if (dentname != NULL)
+    {
+        if (path.empty() || path.back() != '/')
+            path += '/';
+        path += dentname;
+    }
+
+    if (path == cache->dirname)
         return 1;
-    else if (strlen(cache->dirname) != strlen(dname) || strcmp(cache->dirname, dname) != 0) 
+    else if (dentname == NULL || strcmp(cache->dirname, dname) != 0)
         return 0;
     else if (bsearch(&dentname, cache->dnarray, cache->nents, sizeof(char*), XrdFfsDent_cstr_cmp) != NULL)
         return 1;
