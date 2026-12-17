@@ -1948,7 +1948,6 @@ int XrdOfs::xtpc(XrdOucStream &Config, XrdSysError &Eroute)
              else if (!strcmp(val, "client")) reqType = XrdOfsTPC::reqORG;
              else if (!strcmp(val, "dest"))   reqType = XrdOfsTPC::reqDST;
              else {Eroute.Emsg("Config", "invalid tpc require type -", val); return 1;}
-             break;
              if (!(val = Config.GetWord()))
                 {Eroute.Emsg("Config","tpc require auth not specified"); return 1;}
              XrdOfsTPC::Require(val, reqType);

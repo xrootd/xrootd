@@ -500,7 +500,7 @@ int XrdOfsTPC::Screen(XrdOfsTPC::Facts &Args, XrdOucTList *tP, int wasEnc)
 
    while(tP)
         {if (!strcmp(tP->text, aProt))
-            {if (tP->val && wasEnc) return 1;
+            {if (!tP->val || wasEnc) return 1;
              Fatal(Args, "unencrypted tpc disallowed", EACCES);
              break;
             }
