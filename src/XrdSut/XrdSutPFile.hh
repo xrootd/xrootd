@@ -175,7 +175,6 @@ public:
    // Update Methods
    kXR_int32 RemoveEntry(const char *name);
    kXR_int32 RemoveEntry(kXR_int32 ofs);
-   kXR_int32 RemoveEntries(const char *name, char opt);
    kXR_int32 Trim(const char *fbak = 0);
    kXR_int32 UpdateHeader(XrdSutPFHeader hd);
    kXR_int32 WriteEntry(XrdSutPFEntry ent);

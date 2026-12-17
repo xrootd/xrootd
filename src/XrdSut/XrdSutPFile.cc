@@ -2011,44 +2011,6 @@ kXR_int32 XrdSutPFile::UpdateHashTable(bool force)
 }
 
 //________________________________________________________________
-kXR_int32 XrdSutPFile::RemoveEntries(const char *tag, char opt)
-{
-   // Remove entries whose tag is compatible with 'tag', according
-   // to compatibility option 'opt'.
-   // For opt = 0 tags starting with 'tag'
-   // for opt = 1 tags containing the wild card '*' are matched.
-   // Return number of entries removed
-   EPNAME("PFile::RemoveEntries");
-
-   //
-   // Get number of entries related
-   int nm = SearchEntries(tag,opt);
-   if (nm) {
-      DEBUG("found "<<nm<<" entries for tag '"<<tag<<"'");
-      //
-      // Book vector for offsets
-      int *ofs = new int[nm];
-      //
-      // Get number of entries related
-      SearchEntries(tag,0,ofs,nm);
-      //
-      // Read entries now
-      int i = 0;
-      for (; i < nm ; i++) {
-         if (RemoveEntry(ofs[i]) == 0) {
-            DEBUG("entry for tag '"<<tag<<"' removed from file");
-         } else {
-            DEBUG("entry for tag '"<<tag<<"' not found in file");
-         }
-      }
-   } else {
-      DEBUG("no entry for tag '"<<tag<<"' found in file: "<<Name());
-   }
-   // We are done
-   return nm;
-}
-
-//________________________________________________________________
 kXR_int32 XrdSutPFile::SearchEntries(const char *tag, char opt,
                                      kXR_int32 *ofs, kXR_int32 nofs)
 {
