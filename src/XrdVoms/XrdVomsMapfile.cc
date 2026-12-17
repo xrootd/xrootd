@@ -311,6 +311,9 @@ XrdVomsMapfile::Get()
 XrdVomsMapfile *
 XrdVomsMapfile::Configure(XrdSysError *erp)
 {
+    // The mapfile object and its thread always log through erp
+    if (!erp) return VOMS_MAP_FAILED;
+
     if (tried_configure) {
         auto result = mapper.get();
         if (result) {
