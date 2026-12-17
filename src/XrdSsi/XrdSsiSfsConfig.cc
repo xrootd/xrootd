@@ -255,16 +255,16 @@ bool XrdSsiSfsConfig::Configure(XrdOucEnv *envP)
        NoGo = 1;
       } else NoGo = 0;
 
-// Find our arguments, if any
+// Find our arguments, if any. A plugin of the frm has no environment.
 //
-   if ((xrdEnvP = (XrdOucEnv *)envP->GetPtr("xrdEnv*"))
-   &&  (myArgv  = (char **)xrdEnvP->GetPtr("xrdssi.argv**")))
+   xrdEnvP = (envP ? (XrdOucEnv *)envP->GetPtr("xrdEnv*") : nullptr);
+   if (xrdEnvP && (myArgv = (char **)xrdEnvP->GetPtr("xrdssi.argv**")))
       myArgc = xrdEnvP->GetInt("xrdssi.argc");
 
 // Verify that we have some and substitute if not
 //
    if (!myArgv || myArgc < 1)
-      {if (!(dfltArgv[0] = (char *)xrdEnvP->GetPtr("argv[0]")))
+      {if (!xrdEnvP || !(dfltArgv[0] = (char *)xrdEnvP->GetPtr("argv[0]")))
           dfltArgv[0] = theSSI;
        myArgv = dfltArgv;
        myArgc = 1;
