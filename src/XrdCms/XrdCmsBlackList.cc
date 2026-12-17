@@ -86,12 +86,11 @@ class BL_Grip
                           return tP;
                          }
 
-      bool         Include(const char *item, int &i)
+      bool         Find(const char *item, int &i)
                          {XrdOucTList *tP = first;
                           i = 0;
                           while(tP && strcmp(item,tP->text)) {tP=tP->next; i++;}
-                          if (!tP) {Add(new XrdOucTList(item)); return false;}
-                          return true;
+                          return tP != 0;
                          }
 
            BL_Grip()  :  first(0), last(0) {}
@@ -219,9 +218,9 @@ int  XrdCmsBlackList::AddRD(BL_Grip *rAnchor, char *rSpec, char *hSpec)
    int   ival;
    bool  aOK = true;
 
-// First see if we have this entry already
+// First see if we have this entry already. If not, ival is its new index.
 //
-   if (rAnchor[0].Include(rSpec, ival)) return ival;
+   if (rAnchor[0].Find(rSpec, ival)) return ival;
 
 // Make sure we did not exceed the maximum number of redirect entries
 //
@@ -231,7 +230,11 @@ int  XrdCmsBlackList::AddRD(BL_Grip *rAnchor, char *rSpec, char *hSpec)
        return -1;
       }
 
-// We now ned to tokenize the specification
+// Keep the specification, as the tokenizer changes it
+//
+   XrdOucTList *rName = new XrdOucTList(rSpec);
+
+// We now need to tokenize the specification
 //
    XrdOucTokenizer rToks(rSpec);
    rToks.GetLine();
@@ -239,7 +242,17 @@ int  XrdCmsBlackList::AddRD(BL_Grip *rAnchor, char *rSpec, char *hSpec)
 // Process each item
 //
    while((rTarg = rToks.GetToken()) && *rTarg) aOK &= AddRD(&rList,rTarg,hSpec);
-   if (!aOK) return -1;
+
+// Add the specification only when it is valid, as the index of the entry
+// must be the index of its targets
+//
+   if (!aOK || !rList)
+      {if (aOK) Say.Say("Config ", "redirect target missing for ", hSpec);
+       while((rP = rList)) {rList = rList->next; delete rP;}
+       delete rName;
+       return -1;
+      }
+   rAnchor[0].Add(rName);
 
 // Flatten the list and add it to out list of redirect targets
 //
@@ -266,7 +279,7 @@ bool XrdCmsBlackList::AddRD(XrdOucTList **rList, char *rSpec, char *hSpec)
    if (*rSpec == '[')
       {if (!(rPort = index(rSpec, ']')))
           {Say.Say("Config ","Invalid ",hSpec," redirect specification - ",rSpec);
-           return -1;
+           return false;
           }
       } else rPort = rSpec;
 
@@ -280,7 +293,7 @@ bool XrdCmsBlackList::AddRD(XrdOucTList **rList, char *rSpec, char *hSpec)
 // We should have a port specification now
 //
    if (!rPort) {Say.Say("Config ", "redirect port not specified for ", hSpec);
-                return -1;
+                return false;
                }
 
 // Convert this to a list of redirect targets
