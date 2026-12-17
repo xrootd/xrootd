@@ -117,8 +117,7 @@ XrdOucCache *XrdOucGetCache(XrdSysLogger *logger,
       }
    }
 
-   XrdPfcFSctl* pfcFSctl = new XrdPfcFSctl(instance, logger);
-   env->PutPtr("XrdFSCtl_PC*", pfcFSctl);
+   if (env) env->PutPtr("XrdFSCtl_PC*", new XrdPfcFSctl(instance, logger));
 
    return &instance;
 }
