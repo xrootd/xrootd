@@ -926,6 +926,7 @@ while(true)
 
       IFCMD1("sync")
            {XrdSsi::SyncOpt sopt;
+            kval = 0; // only the queue size uses it
             if (!(key = Token("sync argument"))) continue;
                  if (!strcmp(key, "off")) sopt = XrdSsi::SyncOff;
             else if (!strcmp(key, "on") ) sopt = XrdSsi::SyncOn;
