@@ -769,50 +769,26 @@ int XrdSecProtocolkrb5::exp_krbTkn(XrdSecCredentials *cred, XrdOucErrInfo *erp)
    krb5_address      ipadd;
    int rc = 0;
 
+// The caller unlocks the context on all return paths
+//
+    krbContext.Lock();
+
 // Create the cache filename, expanding the keywords, if needed
 //
-    char ccfile[XrdSecMAXPATHLEN];
-    strcpy(ccfile, XrdSecProtocolkrb5::ExpFile);
-    int nlen = strlen(ccfile);
-    char *pusr = (char *) strstr(&ccfile[0], "<user>");
-    if (pusr)
-       {int ln = strlen(CName);
-        if (ln != 6) {
-           // Adjust the space
-           int lm = strlen(ccfile) - (int)(pusr + 6 - &ccfile[0]); 
-           memmove(pusr+ln, pusr+6, lm);
-        }
-        // Copy the name
-        memcpy(pusr, CName, ln);
-        // Adjust the length
-        nlen += (ln - 6);
-        }
-    char *puid = (char *) strstr(&ccfile[0], "<uid>");
-    struct passwd *pw;
-    XrdSysPwd thePwd(CName, &pw);
-    if (puid)
-       {char cuid[20] = {0};
-        if (pw)
-           sprintf(cuid, "%d", pw->pw_uid);
-        int ln = strlen(cuid);
-        if (ln != 5) {
-           // Adjust the space
-           int lm = strlen(ccfile) - (int)(puid + 5 - &ccfile[0]); 
-           memmove(puid+ln, pusr+5, lm);
-        }
-        // Copy the name
-        memcpy(puid, cuid, ln);
-        // Adjust the length
-        nlen += (ln - 5);
-        }
-
-// Terminate to the new length
-//
-    ccfile[nlen] = 0;
+    std::string ccfile(XrdSecProtocolkrb5::ExpFile);
+    std::string::size_type pos;
+    if ((pos = ccfile.find("<user>")) != std::string::npos)
+       ccfile.replace(pos, 6, CName);
+    if ((pos = ccfile.find("<uid>")) != std::string::npos)
+       {struct passwd *pw;
+        XrdSysPwd thePwd(CName, &pw);
+        if (!pw)
+           return Fatal(erp, ENOENT, "Unable to find the uid of user", CName, 0);
+        ccfile.replace(pos, 5, std::to_string(pw->pw_uid));
+       }
 
 // Point the received creds
 //
-    krbContext.Lock();
     krb5_data forwardCreds;
     forwardCreds.data = &cred->buffer[XrdSecPROTOIDLEN];
     forwardCreds.length = cred->size -XrdSecPROTOIDLEN;
@@ -842,7 +818,7 @@ int XrdSecProtocolkrb5::exp_krbTkn(XrdSecCredentials *cred, XrdOucErrInfo *erp)
 
 // Resolve cache name
     krb5_ccache cache = 0;
-    if ((rc = krb5_cc_resolve(krb_context, ccfile, &cache)))
+    if ((rc = krb5_cc_resolve(krb_context, ccfile.c_str(), &cache)))
        return rc;
 
 // Init cache
@@ -862,8 +838,9 @@ int XrdSecProtocolkrb5::exp_krbTkn(XrdSecCredentials *cred, XrdOucErrInfo *erp)
 
 // Change permission and ownership of the file
 //
-    if (chmod(ccfile, 0600) == -1)
-       return Fatal(erp, errno, "Unable to change file permissions;", ccfile, 0);
+    if (chmod(ccfile.c_str(), 0600) == -1)
+       return Fatal(erp, errno, "Unable to change file permissions;",
+                    ccfile.c_str(), 0);
 
 // Done
 //
