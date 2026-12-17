@@ -478,6 +478,15 @@ int XrdOucStream::Exec(char **parm, int inrd, int efd)
        else if (efd == -2){Child_log = Child_out; Child_out = -1;}
        else if (efd == -3) Child_log = Child_out;
 
+    // The parent closes the copy of the log descriptor which it made. With
+    // efd -2 and a new pipe, the log descriptor of the child is the end of the
+    // pipe that the parent closes as Child_out in the other cases. If the
+    // parent kept it open, the stream would never read the end of the output.
+    // Without a new pipe (inrd < 0), it is the attached descriptor FD, which
+    // the stream keeps.
+    //
+    const bool closeLog = (!efd || (efd == -2 && inrd >= 0)) && Child_log >= 0;
+
     // Fork a process first so we can pick up the next request. We also
     // set the process group in case the child hasn't been able to do so.
     // Make sure only one fork occurs at any one time (we are the only one).
@@ -485,12 +494,15 @@ int XrdOucStream::Exec(char **parm, int inrd, int efd)
     forkMutex.Lock();
     if ((child = fork()))
        {if (child < 0)
-           {close(Child_in); close(Child_out); forkMutex.UnLock();
-            return Err(Exec, errno, "fork request process for", parm[0]);
+           {int rc = errno;
+            close(Child_in); close(Child_out);
+            if (closeLog) close(Child_log);
+            forkMutex.UnLock();
+            return Err(Exec, rc, "fork request process for", parm[0]);
            }
                   close(Child_out);
         if (inrd) close(Child_in );
-        if (!efd && Child_log >= 0) close(Child_log);
+        if (closeLog) close(Child_log);
         forkMutex.UnLock();
         setpgid(child, child);
         return 0;
