@@ -14,6 +14,14 @@ add_bats_tests(prefetch.bats)
 add_bats_tests(ossstats.bats)
 add_bats_tests(purge.bats)
 add_bats_tests(restart.bats)
+add_bats_tests(scan.bats)
+
+# A preload library which slows down the stat of directory entries named
+# slow-*, for scan.bats
+add_library(slowscan SHARED slowscan.cc)
+target_link_libraries(slowscan ${CMAKE_DL_LIBS})
+set_property(TEST end-to-end.cache.scan APPEND PROPERTY
+  ENVIRONMENT "SLOWSCAN=$<TARGET_FILE:slowscan>")
 add_bats_tests(spaces.bats)
 
 # The purge runs each 60 s, and the test must wait for it.
