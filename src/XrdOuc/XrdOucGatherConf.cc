@@ -304,7 +304,7 @@ void XrdOucGatherConf::MsgE(const char* txt1,const char* txt2,const char* txt3,
   if (txt5) mVec[n++] = txt5;
   if (txt6) mVec[n++] = txt6;
 
-  MsgX(mVec, n+1);
+  MsgX(mVec, n);
 }
   
 /******************************************************************************/
@@ -325,7 +325,7 @@ void XrdOucGatherConf::MsgW(const char* txt1,const char* txt2,const char* txt3,
   if (txt5) mVec[n++] = txt5;
   if (txt6) mVec[n++] = txt6;
 
-  MsgX(mVec, n+1);
+  MsgX(mVec, n);
 }
 
 /******************************************************************************/
