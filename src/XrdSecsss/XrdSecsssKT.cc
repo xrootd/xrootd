@@ -119,7 +119,9 @@ XrdSecsssKT::XrdSecsssKT(XrdOucErrInfo *eInfo, const char *kPath,
    && (oMode != isAdmin) && (!eInfo || eInfo->getErrInfo() == 0))
       {if ((retc = XrdSysThread::Run(&ktRefID,XrdSecsssKTRefresh, (void *)this,
                                      XRDSYSTHREAD_HOLD)))
-          {eMsg("sssKT", errno, eText); eInfo->setErrInfo(-1, eText);}
+          {eMsg("sssKT", retc, eText);
+           if (eInfo) eInfo->setErrInfo(-1, eText);
+          }
       }
 }
 
