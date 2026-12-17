@@ -196,8 +196,18 @@ bool XrdXmlRdrTiny::GetAttributes(const char **aname, char **aval)
 int XrdXmlRdrTiny::GetElement(const char **ename, bool reqd)
 {
    TiXmlNode *theChild;
-   const char *name = (curNode ? curNode->Value() : 0);
+   const char *name;
    int i;
+
+// After the end of the document, there is no node to search
+//
+   if (!curNode)
+      {snprintf(eText, sizeof(eText), "No element '%s' after end of document",
+                (ename[1] ? ename[1] : "???"));
+       eCode = EILSEQ;
+       return 0;
+      }
+   name = curNode->Value();
 
 // If we are positioned either at the current node or the last node we returned
 // Complain if that is not the case.
