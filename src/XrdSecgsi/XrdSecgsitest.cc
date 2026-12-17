@@ -214,6 +214,7 @@ int main( int argc, char **argv )
       if (Dbg > 0) xEE->Dump();
    } else {
       pdots("  Problems loading user EE cert", 0);
+      exit(1);
    }
    if (xEE) pdots("Loading EEC", 1);
 
