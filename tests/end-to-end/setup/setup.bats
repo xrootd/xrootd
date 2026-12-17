@@ -107,7 +107,7 @@ teardown() {
 
 @test "the tpc snippet runs the xrdcp of the build" {
     start_server mine tpc.cfg
-    run -0 grep -F "ofs.tpc pgm $(dirname "$(command -v xrootd)")/xrdcp --server" "$MINE_LOG"
+    run -0 grep -F "ofs.tpc echo pgm $(dirname "$(command -v xrootd)")/xrdcp --server" "$MINE_LOG"
 }
 
 @test "a snippet name selects a snippet of the setup" {
@@ -205,7 +205,7 @@ teardown() {
 
 @test "start_server takes a snippet without the name and the role" {
     start_server tpc.cfg
-    run -0 grep -F "ofs.tpc pgm" "$SERVER_LOG"
+    run -0 grep -F "ofs.tpc echo pgm" "$SERVER_LOG"
 }
 
 @test "start_server refuses a third word after the name and the role" {
