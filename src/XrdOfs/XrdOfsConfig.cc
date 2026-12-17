@@ -1892,17 +1892,24 @@ int XrdOfs::xtpc(XrdOucStream &Config, XrdSysError &Eroute)
    XrdOfsTPCConfig &Parms = XrdOfsTPCParms::Cfg;
    *pgm = 0;
    int  reqType;
-   bool rdrok = true;
+   bool rdrok = true, afterAllow = false;
 
    while((val =  Config.GetWord()))
-        {if (!strcmp(val, "redirect"))
+        {const bool wasAllow = afterAllow;
+         afterAllow = false;
+         if (!strcmp(val, "redirect"))
             {if (rdrok) return xtpcr(Config, Eroute);
              Eroute.Emsg("Config", "tpc redirect must be seprately specified.");
              return 1;
             }
          rdrok = false;
          if (!strcmp(val, "allow"))
-            {if (!xtpcal(Config, Eroute)) return 1;
+            {const int rc = xtpcal(Config, Eroute);
+             if (!rc) return 1;
+             // At the end of the line, another GetWord() reads the next line
+             //
+             if (rc == 1) break;
+             afterAllow = true;
              continue;
             }
          if (!strcmp(val, "cksum"))
@@ -2007,6 +2014,13 @@ int XrdOfs::xtpc(XrdOucStream &Config, XrdSysError &Eroute)
              Parms.cPath = strdup(val);
              continue;
             }
+         // An unknown word after the parameters of allow can be a misspelled
+         // parameter, and to ignore it would make the rule allow more.
+         //
+         if (wasAllow)
+            {Eroute.Emsg("Config", "invalid tpc allow parameter -", val);
+             return 1;
+            }
          Eroute.Say("Config warning: ignoring invalid tpc option '",val,"'.");
         }
 
@@ -2018,18 +2032,36 @@ int XrdOfs::xtpc(XrdOucStream &Config, XrdSysError &Eroute)
 /*                                x t p c a l                                 */
 /******************************************************************************/
 
+/* Function: xtpcal
+
+   Purpose:  Parse the parameters of the allow option of the tpc directive.
+
+   Output: 0 upon failure, 1 at the end of the line, or 2 when a word which
+           is not a parameter of allow follows. The caller reads that word as
+           the next option of the tpc directive.
+*/
+
 int XrdOfs::xtpcal(XrdOucStream &Config, XrdSysError &Eroute)
 {
    struct tpcalopts {const char *opname; char *opval;} tpopts[] =
          {{"dn", 0}, {"group", 0}, {"host", 0}, {"vo", 0}};
    int i, spec = 0, numopts = sizeof(tpopts)/sizeof(struct tpcalopts);
+   int rc = 1;
    char *val;
 
+// A word which is not a parameter of allow ends the parameters, and the
+// caller takes it as the next option of the tpc directive.
+//
    while((val =  Config.GetWord()))
         {for (i = 0; i < numopts && strcmp(tpopts[i].opname, val); i++) {}
-         if (i > numopts) {Config.RetToken(); break;}
-            {Eroute.Emsg("Config", "invalid tpc allow parameter -", val);
-             return 0;
+         if (i >= numopts)
+            {if (!spec)
+                {Eroute.Emsg("Config", "invalid tpc allow parameter -", val);
+                 return 0;
+                }
+             Config.RetToken();
+             rc = 2;
+             break;
             }
          if (!(val = Config.GetWord()))
             {Eroute.Emsg("Config","tpc allow",tpopts[i].opname,"value not specified");
@@ -2040,11 +2072,11 @@ int XrdOfs::xtpcal(XrdOucStream &Config, XrdSysError &Eroute)
          spec = 1;
         }
 
-   if (!spec) {Eroute.Emsg("Config","tpc allow parms not specified"); return 1;}
+   if (!spec) {Eroute.Emsg("Config","tpc allow parms not specified"); return 0;}
 
    XrdOfsTPC::Allow(tpopts[0].opval, tpopts[1].opval,
                     tpopts[2].opval, tpopts[3].opval);
-   return 1;
+   return rc;
 }
 
 /******************************************************************************/
