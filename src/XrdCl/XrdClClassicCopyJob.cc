@@ -676,7 +676,10 @@ namespace
           DefaultEnv::GetPostMaster()->QueryTransport( pDataServer, StreamQuery::IpStack, obj );
           std::string *ipstack = nullptr;
           obj.Get( ipstack );
-          std::cerr << "!-!" << *ipstack << std::endl;
+          // One write, thus no line of the log of another thread can go
+          // into the line, which the server compares as a whole
+          if( ipstack )
+            std::cerr << ( "!-!" + *ipstack + "\n" ) << std::flush;
           delete ipstack;
         }
 

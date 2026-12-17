@@ -45,6 +45,26 @@
 using namespace std::string_literals;
 
 //------------------------------------------------------------------------------
+// Print a line to stderr with one write. Other threads write the log of the
+// client to stderr too, and a line of the log must not go into the line.
+// The server of a third-party copy runs xrdcp, and it reads the error from
+// the text after the first ": " of the line.
+//------------------------------------------------------------------------------
+static void PrintLine( std::string line )
+{
+  while( !line.empty() && line.back() == '\n' )
+    line.pop_back();
+  line += '\n';
+  std::cerr << line << std::flush;
+}
+
+static void PrintError( const std::string &prefix,
+                        const XrdCl::XRootDStatus &st )
+{
+  PrintLine( prefix + st.ToStr() );
+}
+
+//------------------------------------------------------------------------------
 // Progress notifier
 //------------------------------------------------------------------------------
 class ProgressDisplay: public XrdCl::CopyProgressHandler
@@ -808,7 +828,7 @@ int main( int argc, char **argv )
     else if( st.errNo == kXR_NotAuthorized )
     {
       log->Error( AppMsg, "%s (destination)", st.ToString().c_str() );
-      std::cerr << st.ToStr() << std::endl;
+      PrintError( "", st );
       delete statInfo;
       return st.GetShellCode();
     }
@@ -822,7 +842,7 @@ int main( int argc, char **argv )
     XRootDStatus st( stError, errInvalidOp, EEXIST );
     // Unable to create /tmp/test.txt; file exists
     log->Error( AppMsg, "%s (destination)", st.ToString().c_str() );
-    std::cerr << "Run: " << st.ToStr() << std::endl;
+    PrintError( "Run: ", st );
     return st.GetShellCode();
   }
 
@@ -996,8 +1016,7 @@ int main( int argc, char **argv )
     XRootDStatus st = process.AddJob( properties, results );
     if( !st.IsOK() )
     {
-      std::cerr << "AddJob " << source << " -> " << target << ": ";
-      std::cerr << st.ToStr() << std::endl;
+      PrintError( "AddJob "s + source + " -> " + target + ": ", st );
     }
     resultVect.push_back( results );
     sourceFile = sourceFile->Next;
@@ -1018,7 +1037,7 @@ int main( int argc, char **argv )
   if( !st.IsOK() )
   {
     CleanUpResults( resultVect );
-    std::cerr << "Prepare: " << st.ToStr() << std::endl;
+    PrintError( "Prepare: ", st );
     return st.GetShellCode();
   }
 
@@ -1026,7 +1045,7 @@ int main( int argc, char **argv )
   if( !st.IsOK() )
   {
     if( resultVect.size() == 1 )
-      std::cerr << "Run: " << st.ToStr() << std::endl;
+      PrintError( "Run: ", st );
     else
     {
       std::vector<XrdCl::PropertyList*>::iterator it;
@@ -1041,14 +1060,14 @@ int main( int argc, char **argv )
         XRootDStatus st = (*it)->Get<XRootDStatus>("status");
         if( !st.IsOK() )
         {
-          std::cerr << "Job #" << i << ": " << st.ToStr();
+          PrintError( "Job #" + std::to_string( i ) + ": ", st );
           ++errors;
         }
         ++jobsRun;
       }
-      std::cerr << "Jobs total: " << resultVect.size();
-      std::cerr << ", run: " << jobsRun;
-      std::cerr << ", errors: " << errors << std::endl;
+      PrintLine( "Jobs total: " + std::to_string( resultVect.size() ) +
+                 ", run: " + std::to_string( jobsRun ) +
+                 ", errors: " + std::to_string( errors ) );
     }
     CleanUpResults( resultVect );
     return st.GetShellCode();
