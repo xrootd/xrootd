@@ -949,6 +949,11 @@ namespace
             {
               XrdCl::ChunkInfo *resp = nullptr;
               response->Get( resp );
+              if( !resp )
+              {
+                status = XrdCl::XRootDStatus( XrdCl::stError, XrdCl::errInvalidResponse );
+                return XrdCl::PageInfo();
+              }
               return XrdCl::PageInfo( resp->GetOffset(), resp->GetLength(),
                                       resp->GetBuffer() );
             }

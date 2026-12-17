@@ -59,14 +59,12 @@ class ChunkHandler: public ResponseHandler
         delete response;
       }
 
-      if( !chunk && status->IsOK() ) // if the response is not there make sure the status is error
+      if( status->IsOK() )
       {
-        *status = XRootDStatus( stError, errInternal );
-      }
-
-      if( status->IsOK() && chunk->GetLength() != pSize ) // the file size on the server is different
-      {                                              // than the one specified in metalink file
-        *status = XRootDStatus( stError, errDataError );
+        if( !chunk ) // if the response is not there make sure the status is error
+          *status = XRootDStatus( stError, errInternal );
+        else if( chunk->GetLength() != pSize ) // the file size on the server is different
+          *status = XRootDStatus( stError, errDataError ); // than the one in the metalink file
       }
 
       if( !status->IsOK() )
@@ -94,7 +92,8 @@ class ChunkHandler: public ResponseHandler
       {
         ChunkInfo *rsp = nullptr;
         response->Get( rsp );
-        chunk = new PageInfo( rsp->offset, rsp->length, rsp->buffer );
+        if( rsp )
+          chunk = new PageInfo( rsp->offset, rsp->length, rsp->buffer );
       }
     }
 

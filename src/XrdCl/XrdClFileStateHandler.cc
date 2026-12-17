@@ -266,9 +266,10 @@ namespace
           return;
         }
 
-        XrdCl::PageInfo *pginf = 0;
-        response->Get( pginf );
-        if( pginf->GetLength() != pgsize || pginf->GetCksums().size() != 1 )
+        XrdCl::PageInfo *pginf = nullptr;
+        if( response )
+          response->Get( pginf );
+        if( !pginf || pginf->GetLength() != pgsize || pginf->GetCksums().size() != 1 )
         {
           Log *log = DefaultEnv::GetLog();
           log->Info( FileMsg, "[%p@%s] Failed to recover page #%zu.",
@@ -1510,7 +1511,14 @@ namespace XrdCl
           // also if the request was sucessful and there were no
           // corrupted pages pass the status to the user handler
           RetryInfo *inf = nullptr;
-          r->Get( inf );
+          if( r )
+            r->Get( inf );
+          if( !inf )
+          {
+            delete s;
+            pgwrt->SetStatus( new XRootDStatus( stError, errInvalidResponse ) );
+            return; // pgwrt destructor will call the handler
+          }
           if( !inf->NeedRetry() )
           {
             pgwrt->SetStatus( s );
@@ -1545,8 +1553,9 @@ namespace XrdCl
                   delete s;
                   // otherwise check if the data were not corrupted again
                   RetryInfo *inf = nullptr;
-                  r->Get( inf );
-                  if( inf->NeedRetry() ) // so we failed in the end
+                  if( r )
+                    r->Get( inf );
+                  if( !inf || inf->NeedRetry() ) // so we failed in the end
                   {
                     DefaultEnv::GetLog()->Warning( FileMsg, "[%p@%s] Failed retransmitting corrupted "
                                                    "page: pgoff=%llu, pglen=%u, pgdigest=%u", (void*)self.get(),

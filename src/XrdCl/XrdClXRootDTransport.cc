@@ -1841,6 +1841,8 @@ namespace XrdCl
   {
     XRootDChannelInfo *info = 0;
     channelData.Get( info );
+    if( !info )
+      return;
     if( info->finstcnt.load( std::memory_order_relaxed ) > 0 )
       info->finstcnt.fetch_sub( 1, std::memory_order_relaxed );
   }
@@ -1862,6 +1864,8 @@ namespace XrdCl
   {
     XRootDChannelInfo *info = 0;
     channelData.Get( info );
+    if( !info )
+      return false; // HandShake() already failed without channel data
 
     XrdCl::Env *env = XrdCl::DefaultEnv::GetEnv();
     int notlsok = DefaultNoTlsOK;

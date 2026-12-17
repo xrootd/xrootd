@@ -62,10 +62,16 @@ namespace XrdCl
     {
       case STAT:
       {
-        StatInfo *info = 0;
-        response->Get( info );
+        StatInfo *info = nullptr;
+        if( response )
+          response->Get( info );
 
-        if( info->TestFlags( StatInfo::IsDir ) )
+        if( !info )
+        {
+          pHandler->HandleResponse( new XRootDStatus( stError, errInvalidResponse ), nullptr );
+          pStep = DONE;
+        }
+        else if( info->TestFlags( StatInfo::IsDir ) )
           DoDirList( left );
         else if( DoZipOpen( left ) )
           return;

@@ -588,12 +588,14 @@ namespace
 
         pCtx->UpdateStatus( *status );
 
-        if( status->IsOK() )
-        {
-          // get the response
-          DirectoryList *dirList = 0;
+        DirectoryList *dirList = nullptr;
+        if( status->IsOK() && response )
           response->Get( dirList );
+        if( status->IsOK() && !dirList )
+          pCtx->UpdateStatus( XRootDStatus( stError, errInvalidResponse ) );
 
+        if( dirList )
+        {
           std::string parent = pCtx->dirList->GetParentName();
 
           DirectoryList::Iterator itr;
@@ -887,7 +889,8 @@ namespace XrdCl
       //------------------------------------------------------------------------
       AssignLBHandler( std::shared_ptr<FileSystemData> &fs,
                        ResponseHandler                 *userHandler ):
-        pFS(fs), pUserHandler(userHandler) {}
+        pFS(fs), pUserHandler(userHandler),
+        pIsSync( dynamic_cast<SyncResponseHandler*>( userHandler ) ) {}
 
       virtual ~AssignLBHandler() {}
 
@@ -901,6 +904,7 @@ namespace XrdCl
     private:
       std::shared_ptr<FileSystemData> pFS;
       ResponseHandler *pUserHandler;
+      bool             pIsSync;
   };
 
   //----------------------------------------------------------------------------
@@ -914,7 +918,8 @@ namespace XrdCl
       //------------------------------------------------------------------------
       AssignLastURLHandler( std::shared_ptr<FileSystemData> &fs,
                             ResponseHandler                 *userHandler ):
-        pFS(fs), pUserHandler(userHandler) {}
+        pFS(fs), pUserHandler(userHandler),
+        pIsSync( dynamic_cast<SyncResponseHandler*>( userHandler ) ) {}
 
       virtual ~AssignLastURLHandler() {}
 
@@ -928,6 +933,7 @@ namespace XrdCl
     private:
       std::shared_ptr<FileSystemData> pFS;
       ResponseHandler *pUserHandler;
+      bool             pIsSync;
   };
 
 
@@ -1048,16 +1054,12 @@ namespace XrdCl
 
     bool finalrsp = !( status->IsOK() && status->code == suContinue );
 
-    SyncResponseHandler * syncHandler = dynamic_cast<SyncResponseHandler*>( pUserHandler );
-    if( !syncHandler )
+    // a SyncResponseHandler takes only the final response
+    if( finalrsp || !pIsSync )
       pUserHandler->HandleResponseWithHosts( status, response, hostList );
 
     if( finalrsp )
-    {
-      if( syncHandler )
-        pUserHandler->HandleResponseWithHosts( status, response, hostList );
       delete this;
-    }
   }
 
   //------------------------------------------------------------------------
@@ -1072,16 +1074,12 @@ namespace XrdCl
 
     bool finalrsp = !( status->IsOK() && status->code == suContinue );
 
-    SyncResponseHandler *syncHandler = dynamic_cast<SyncResponseHandler*>( pUserHandler );
-    if( !syncHandler )
+    // a SyncResponseHandler takes only the final response
+    if( finalrsp || !pIsSync )
       pUserHandler->HandleResponseWithHosts( status, response, hostList );
 
     if( finalrsp )
-    {
-      if( syncHandler )
-        pUserHandler->HandleResponseWithHosts( status, response, hostList );
       delete this;
-    }
   }
 
   //----------------------------------------------------------------------------
@@ -1857,6 +1855,8 @@ namespace XrdCl
     st = MessageUtils::WaitForResponse( &handler, response );
     if( !st.IsOK() )
       return st;
+    if( !response )
+      return XRootDStatus( stError, errInternal );
 
     //--------------------------------------------------------------------------
     // Do the stats on all the entries if necessary.
