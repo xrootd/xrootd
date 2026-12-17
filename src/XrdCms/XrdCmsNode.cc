@@ -995,8 +995,10 @@ int XrdCmsNode::do_SelAvoid(XrdCmsRRData &Arg, XrdCmsSelect &Sel,
        if (*Avoid == '+') Sel.nmask |= Cluster.getMask(Avoid+1);
           else if (!avoidAddr.Set(Avoid,0))
                           Sel.nmask |= Cluster.getMask(&avoidAddr);
-       Avoid = Comma+1; avNum++;
-      } while(Comma && *Avoid);
+       avNum++;
+       if (!Comma) break;
+       Avoid = Comma+1;
+      } while(*Avoid);
 
 // Check why we have an avoid list. For dfs style clusters, the limits on
 // selections are handled by the basefs object.
