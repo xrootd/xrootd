@@ -162,7 +162,12 @@ bool XrdCryptogsiX509Chain::Verify(EX509ChainErr &errcode, x509ChainVerifyOpt_t 
 
       //
       // Must be a recognized proxy certificate
-      if (xcer && xcer->type != XrdCryptoX509::kProxy) {
+      if (!xcer) {
+         errcode = kNoCertificate;
+         lastError = X509ChainError(errcode);
+         return 0;
+      }
+      if (xcer->type != XrdCryptoX509::kProxy) {
          errcode = kInvalidProxy;
          lastError = X509ChainError(errcode);
          return 0;
