@@ -28,6 +28,7 @@
 /* specific prior written permission of the institution or contributor.       */
 /******************************************************************************/
 
+#include <csignal>
 #include <cstdio>
 #include <strings.h>
 #include <unistd.h>
@@ -115,6 +116,21 @@ XrdSysMutex credFile::csMutex;
 int         credFile::cSeq = 0;
 }
   
+/******************************************************************************/
+/*                                C a n c e l                                 */
+/******************************************************************************/
+
+void XrdOfsTPCProg::Cancel()
+{
+// Only kill the copy program. The thread of the job reaps it in RunDone()
+// and gets its status. If this thread reaped it, RunDone() would find no
+// program and status 0, and the job would count as a success. The mutex
+// makes sure that the process ID is still the one of the program.
+//
+   XrdSysMutexHelper runMon(&runMutex);
+   JobStream.Kill(SIGKILL);
+}
+
 /******************************************************************************/
 /*                           C o n s t r u c t o r                            */
 /******************************************************************************/
@@ -367,7 +383,10 @@ int XrdOfsTPCProg::Xeq(bool &isIPv4)
 
 // Start the job.
 //
-   if ((rc = Prog.Run(&JobStream, Args, aNum, envArg)))
+   runMutex.Lock();
+   rc = Prog.Run(&JobStream, Args, aNum, envArg);
+   runMutex.UnLock();
+   if (rc)
       {strcpy(eRec, "Copy failed; unable to start job.");
        OfsEroute.Emsg("TPC", Job->Info.Org, Job->Info.Lfn, eRec);
        return rc;
@@ -389,7 +408,10 @@ int XrdOfsTPCProg::Xeq(bool &isIPv4)
 
 // The job has completed. So, we must get the ending status.
 //
-   if ((rc = Prog.RunDone(JobStream)) < 0) rc = -rc;
+   runMutex.Lock();
+   rc = Prog.RunDone(JobStream);
+   runMutex.UnLock();
+   if (rc < 0) rc = -rc;
    DEBUG(Pname <<"ended with rc=" <<rc);
 
 // Check if we should generate a message

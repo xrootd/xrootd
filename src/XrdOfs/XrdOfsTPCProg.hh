@@ -41,7 +41,7 @@ class XrdOfsTPCProg
 {
 public:
 
-       void      Cancel() {JobStream.Drain();}
+       void      Cancel();
 
 static int       Init();
 
@@ -62,6 +62,7 @@ static XrdOfsTPCProg *pgmIdle;
 
        XrdOucProg     Prog;
        XrdOucStream   JobStream;
+       XrdSysMutex    runMutex; // Start, kill and reap of the copy program
        XrdOfsTPCProg *Next;
        XrdOfsTPCJob  *Job;
        char           Pname[32];
