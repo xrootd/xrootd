@@ -394,7 +394,10 @@ static int xrootdfs_do_create(const char *path, const char *url, int oflags, boo
     XrdFfsMisc_xrd_secsss_editurl(rootpath, fuse_get_context()->uid, p_link_id);
     res = XrdFfsPosix_open(rootpath, oflags, S_IRUSR|S_IWUSR|S_IRGRP|S_IROTH);
     if (res == -1)
-        return -errno;
+    {
+        int err = errno;
+        return (err > 0 ? -err : -EIO);
+    }
     if (fd != NULL)
         *fd = res;
     return 0;

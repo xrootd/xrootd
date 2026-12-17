@@ -70,14 +70,9 @@ void XrdFfsQueue_enqueue(struct XrdFfsQueueTasks *task)
 struct XrdFfsQueueTasks *XrdFfsQueue_dequeue()
 {
     struct XrdFfsQueueTasks *head;
-    while (pthread_mutex_lock(&XrdFfsQueueTaskque_mutex) == 0)
-        if (XrdFfsQueueTaskque_head == NULL)
-        {
-            pthread_cond_wait(&XrdFfsQueueTaskque_cond, &XrdFfsQueueTaskque_mutex);
-            pthread_mutex_unlock(&XrdFfsQueueTaskque_mutex);
-        }
-        else
-            break;
+    pthread_mutex_lock(&XrdFfsQueueTaskque_mutex);
+    while (XrdFfsQueueTaskque_head == NULL)
+        pthread_cond_wait(&XrdFfsQueueTaskque_cond, &XrdFfsQueueTaskque_mutex);
 
     head = XrdFfsQueueTaskque_head;
     XrdFfsQueueTaskque_head = XrdFfsQueueTaskque_head->next;
