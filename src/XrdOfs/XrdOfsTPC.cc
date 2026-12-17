@@ -32,6 +32,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <string_view>
 #include <strings.h>
   
 #include "XrdAcc/XrdAccAccess.hh"
@@ -128,13 +129,21 @@ int XrdOfsTPCAllow::Match(const XrdSecEntity *Who, const char *Host)
    if (theDN && (!(Who->name) || strcmp(theDN, Who->name))) return 0;
    if (theVO && (!(Who->vorg) || strcmp(theVO, Who->vorg))) return 0;
    if (!theGN) return 1;
-   if (Who->grps)
-      {char gBuff[1028], Group[64];
-       strlcpy(gBuff+1, Who->grps, sizeof(gBuff)-1); *gBuff = ' ';
-       strlcpy(Group+1, theGN, sizeof(Group)-1);     *Group = ' ';
-       return strstr(gBuff, Group) != 0;
-      } else return 0;
-   return 1;
+   if (!Who->grps) return 0;
+
+// The groups are a list separated by spaces. Compare each complete name, as
+// a part of a name, such as "/atlas/prod" of "/atlas/production", is another
+// group.
+//
+   const std::string_view grps(Who->grps), group(theGN);
+   std::string_view::size_type beg = 0;
+   while ((beg = grps.find_first_not_of(' ', beg)) != std::string_view::npos)
+        {auto end = grps.find(' ', beg);
+         if (end == std::string_view::npos) end = grps.size();
+         if (grps.substr(beg, end - beg) == group) return 1;
+         beg = end;
+        }
+   return 0;
 }
 
 /******************************************************************************/
