@@ -2,6 +2,7 @@ add_unit_tests(
   SOURCES
     XrdOucCRCCombine.cc
     XrdOucHashVal.cc
+    XrdOucStream.cc
     XrdOucString.cc
     XrdOucUtils.cc
   LIBRARIES
