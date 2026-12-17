@@ -1836,7 +1836,7 @@ int XrdOfs::xrole(XrdOucStream &Config, XrdSysError &Eroute)
                                          [require {all|client|dest} <auth>[+]]
                                          [restrict <path>]
                                          [streams <num>[,<max>]]
-                                         [echo] [scan {stderr | stdout}]
+                                         [echo] [scan {all | stderr | stdout}]
                                          [autorm] [pgm <path> [parms]]
                                          [fcreds  [?]<auth> =<evar>]
                                          [fcpath <path>] [oids]
@@ -1864,9 +1864,11 @@ int XrdOfs::xrole(XrdOucStream &Config, XrdSysError &Eroute)
                      the authentication's session key.
              echo    echo the pgm's output to the log.
              autorm  Remove file when copy fails.
-             scan    scan fr error messages either in stderr or stdout. The
-                     default is to scan both.
-             pgm     specifies the transfer command with optional paramaters.
+             scan    scan for error messages in stderr, in stdout, or in both
+                     (all). The default is all. xrdcp writes its error
+                     messages and the IP stack for the TPC monitoring to
+                     stderr, thus with stdout the server gets neither.
+             pgm    specifies the transfer command with optional paramaters.
                      It must be the last parameter on the line.
              fcreds  Forward destination credentials for protocol <auth>. The
                      request fails if thee are no credentials for <auth>. If a
@@ -1913,9 +1915,9 @@ int XrdOfs::xtpc(XrdOucStream &Config, XrdSysError &Eroute)
          if (!strcmp(val, "scan"))
             {if (!(val = Config.GetWord()))
                 {Eroute.Emsg("Config","scan type not specified"); return 1;}
-                  if (strcmp(val, "stderr")) Parms.errMon = -2;
-             else if (strcmp(val, "stdout")) Parms.errMon = -1;
-             else if (strcmp(val, "all"   )) Parms.errMon =  0;
+                  if (!strcmp(val, "stderr")) Parms.errMon = -2;
+             else if (!strcmp(val, "stdout")) Parms.errMon = -1;
+             else if (!strcmp(val, "all"   )) Parms.errMon = -3;
              else {Eroute.Emsg("Config","invalid scan type -",val); return 1;}
              continue;
             }
