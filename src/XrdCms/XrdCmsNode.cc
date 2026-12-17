@@ -105,7 +105,7 @@ XrdCmsNode::XrdCmsNode(XrdLink *lnkp, const char *theIF, const char *nid,
     Link     =  lnkp;
     NodeMask =  (id < 0 ? 0 : smask_1 << id);
     NodeID   = id;
-    isOffline=  (lnkp == 0);
+    isOffline=  0;  // A node always has a link, which setName() uses
     logload  =  Config.LogPerf;
     myNID    = strdup(nid ? nid : "?");
     if ((myCID = index(myNID, ' '))) myCID++;

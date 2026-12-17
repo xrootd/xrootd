@@ -107,7 +107,10 @@ do {
    if (!AuthProt)
       {if (!DHS || !(AuthProt=DHS->getProtocol(Link->Host(),
                                              *(Link->AddrInfo()),&cred,eMsg)))
-          {eText = eMsg.getErrText(rc); break;}
+          {eText = eMsg.getErrText(rc);
+           if (!eText || !*eText) eText = "no security protocol available";
+           break;
+          }
       }
 
 // Perform the authentication
