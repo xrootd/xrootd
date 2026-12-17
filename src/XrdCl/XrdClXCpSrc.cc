@@ -319,7 +319,8 @@ XRootDStatus XCpSrc::Recover()
     }
 
     URL url( pUrl );
-    if( ( !url.IsLocalFile() && pFile->IsSecure() ) ||
+    pUsePgRead = false;
+    if( ( !url.IsLocalFile() && !pFile->IsSecure() ) ||
         ( url.IsLocalFile() && url.IsMetalink() ) )
     {
       std::string datasrv;
