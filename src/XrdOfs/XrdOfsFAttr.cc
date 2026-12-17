@@ -334,7 +334,8 @@ int XrdOfs::ctlFALst(XrdSfsFACtl &faCtl, XrdOucEnv &faEnv, XrdOucErrInfo &einfo)
    int bL, rc, pfLen, iX = 0, faSize = 0, fvSize = 0;
    bool getMsz = (faCtl.opts & XrdSfsFACtl::retvsz) == XrdSfsFACtl::retvsz;
    bool getVal = (faCtl.opts & XrdSfsFACtl::retval) == XrdSfsFACtl::retval;
-   bool xPlode = (faCtl.opts & XrdSfsFACtl::xplode) != 0;
+   // retvsz and retval include xplode: the values need the info vector
+   bool xPlode = getMsz || getVal || (faCtl.opts & XrdSfsFACtl::xplode) != 0;
 
 // Get all of the attribute names
 //
