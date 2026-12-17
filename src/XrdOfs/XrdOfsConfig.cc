@@ -1860,8 +1860,8 @@ int XrdOfs::xrole(XrdOucStream &Config, XrdSysError &Eroute)
                      use the specified authentication protocol. Additional
                      require statements may be specified to add additional
                      valid authentication mechanisms. If the <auth> is suffixed
-                     by a plus, then the request must also be encrypted using
-                     the authentication's session key.
+                     by a plus, then the request must also be encrypted, thus
+                     the connection must use TLS.
              echo    echo the pgm's output to the log.
              autorm  Remove file when copy fails.
              scan    scan for error messages in stderr, in stdout, or in both

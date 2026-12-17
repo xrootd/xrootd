@@ -694,7 +694,12 @@ int XrdOfsFile::open(const char          *path,      // In
        //
           if (tpcKey && !isRW)
              {XrdOfsTPC::Facts Args(client, &error, &Open_Env, tpcKey, path);
-              if ((retc = XrdOfsTPC::Authorize(&myTPC, Args))) return retc;
+              // TLS is the encryption of the request, which a requirement
+              // with a "+" demands
+              const bool isTLS = client && client->addrInfo
+                              && client->addrInfo->isUsingTLS();
+              if ((retc = XrdOfsTPC::Authorize(&myTPC, Args, isTLS)))
+                 return retc;
              } else {AUTHORIZE(client, &Open_Env, (isRW?AOP_Update:AOP_Read),
                                "open", path, error);
                     }
