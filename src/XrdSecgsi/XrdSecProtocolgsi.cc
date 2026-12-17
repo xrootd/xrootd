@@ -2928,6 +2928,13 @@ int XrdSecProtocolgsi::AddSerialized(char opt, kXR_int32 step, String ID,
       buf->AddBucket(brt);
    }
    //
+   // The client signs the random tag of the server for a proxy request:
+   // the server must have sent one
+   if (!brt) {
+      PRINT("random tag missing: protocol error");
+      return -1;
+   }
+   //
    // Get cache entry
    if (!hs->Cref) {
       PRINT("cache entry not found: protocol error");
