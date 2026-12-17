@@ -24,6 +24,7 @@
 #include "XrdCl/XrdClRedirectorRegistry.hh"
 #include "XrdCl/XrdClMessage.hh"
 #include "XrdCl/XrdClOptimizers.hh"
+#include "XrdCl/XrdClPostMaster.hh"
 #include "XrdNet/XrdNetAddr.hh"
 
 #include <algorithm>
@@ -59,6 +60,42 @@ namespace
   bool isNotSpace( unsigned char c )
   {
     return !std::isspace( c );
+  }
+
+  //----------------------------------------------------------------------------
+  // The answer of a server to the query "tpc" starts with the version of its
+  // third-party copy, 0 without it. A "+" before the version tells that the
+  // server requires an encrypted request for a copy.
+  //----------------------------------------------------------------------------
+  bool HasTPC( const std::string &answer )
+  {
+    const char *version = answer.c_str();
+    if( *version == '+' )
+      ++version;
+    return std::isdigit( static_cast<unsigned char>( *version ) ) &&
+           atoi( version ) != 0;
+  }
+
+  //----------------------------------------------------------------------------
+  // A server with a "+" before the version refuses a copy over a connection
+  // without TLS. Treat the copy as not supported then, thus a copy with
+  // "--tpc first" falls back to a normal copy.
+  //----------------------------------------------------------------------------
+  bool LacksTLSForTPC( const std::string &answer, const std::string &server )
+  {
+    if( answer.empty() || answer[0] != '+' )
+      return false;
+
+    XrdCl::AnyObject result;
+    const XrdCl::XRootDStatus st = XrdCl::DefaultEnv::GetPostMaster()->
+      QueryTransport( XrdCl::URL( server ), XrdCl::XRootDQuery::IsEncrypted,
+                      result );
+    bool *encrypted = nullptr;
+    if( st.IsOK() )
+      result.Get( encrypted );
+    const bool usesTLS = encrypted && *encrypted;
+    delete encrypted;
+    return !usesTLS;
   }
 
   //----------------------------------------------------------------------------
@@ -415,9 +452,16 @@ namespace XrdCl
 
     std::string answer = queryResponse->ToString();
     delete queryResponse;
-    if( answer.length() == 1 || !isdigit( answer[0] ) || atoi(answer.c_str()) == 0)
+    if( answer.length() == 1 || !HasTPC( answer ) )
     {
       log->Debug( UtilityMsg, "Third party copy not supported at: %s",
+                  server.c_str() );
+      return XRootDStatus( stError, errNotSupported );
+    }
+
+    if( LacksTLSForTPC( answer, server ) )
+    {
+      log->Debug( UtilityMsg, "Third party copy at %s requires TLS",
                   server.c_str() );
       return XRootDStatus( stError, errNotSupported );
     }
@@ -470,10 +514,16 @@ namespace XrdCl
     std::vector<std::string> resp;
     Utils::splitString( resp, answer, "\n" );
 
-    if( resp.empty() || resp[0].empty() ||
-        !isdigit( resp[0][0]) || atoi( resp[0].c_str() ) == 0 )
+    if( resp.empty() || !HasTPC( resp[0] ) )
     {
       log->Debug( UtilityMsg, "Third party copy not supported at: %s",
+                  server.c_str() );
+      return XRootDStatus( stError, errNotSupported );
+    }
+
+    if( LacksTLSForTPC( resp[0], server ) )
+    {
+      log->Debug( UtilityMsg, "Third party copy at %s requires TLS",
                   server.c_str() );
       return XRootDStatus( stError, errNotSupported );
     }
