@@ -313,8 +313,9 @@ XRootDStatus XCpSrc::Recover()
     st = pFile->Open( pUrl, OpenFlags::Read );
     if( !st.IsOK() )
     {
-      DeletePtr( pFile );
       log->Warning( UtilityMsg, "Failed to open %s for reading: %s", pUrl.c_str(), st.GetErrorMessage().c_str() );
+      DeletePtr( pFile );
+      continue;
     }
 
     URL url( pUrl );
