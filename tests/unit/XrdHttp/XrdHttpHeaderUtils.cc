@@ -53,7 +53,7 @@ TEST(HeaderUtilsTest, ParseWantReprDigestKeepsValidEntriesAndCapsWeightAtTen) {
 // expected value means the input is valid and the parser must return that
 // exact value; a negative expected value (-1, -2, -3) means the input is
 // malformed and the parser must return that exact error code.
-static inline const std::tuple<std::string, ssize_t> contentLengthCases[] {
+static inline const std::tuple<std::string, long long> contentLengthCases[] {
   // Plain numeric values
   {"0",                           0},
   {"5",                           5},
@@ -81,13 +81,13 @@ static inline const std::tuple<std::string, ssize_t> contentLengthCases[] {
   {"5 5",                         -2},
   {"5,6",                         -2},
   {"0x10",                        -2},
-  // Too large to fit in an ssize_t → -3 (overflow)
+  // Too large to fit in a long long → -3 (overflow)
   {"99999999999999999999",        -3},
 };
 
 TEST(HeaderUtilsTest, ParseContentLengthAcceptsDigitsAndRejectsSignsAndOverflow) {
   for (const auto & [input, expected] : contentLengthCases) {
-    ssize_t res = XrdHttpHeaderUtils::parseContentLength(input);
+    long long res = XrdHttpHeaderUtils::parseContentLength(input);
     ASSERT_EQ(expected, res) << "input was: \"" << input << "\"";
   }
 }

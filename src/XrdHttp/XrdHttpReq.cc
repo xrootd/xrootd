@@ -184,7 +184,7 @@ int XrdHttpReq::parseLine(char *line, int len) {
       // gives the server an ambiguous body length and is an HTTP request
       // smuggling primitive — reject with HTTP 400.
       // Reference: RFC 9112 §6.2, RFC 7230 §3.3.3 rule 4.
-      ssize_t parsed = XrdHttpHeaderUtils::parseContentLength(val);
+      long long parsed = XrdHttpHeaderUtils::parseContentLength(val);
       if (parsed < 0) {
         request = rtMalformed;
         return -6;
