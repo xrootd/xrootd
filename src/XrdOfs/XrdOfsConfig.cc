@@ -1868,7 +1868,7 @@ int XrdOfs::xrole(XrdOucStream &Config, XrdSysError &Eroute)
                      (all). The default is all. xrdcp writes its error
                      messages and the IP stack for the TPC monitoring to
                      stderr, thus with stdout the server gets neither.
-             pgm    specifies the transfer command with optional paramaters.
+             pgm     specifies the transfer command with optional paramaters.
                      It must be the last parameter on the line.
              fcreds  Forward destination credentials for protocol <auth>. The
                      request fails if thee are no credentials for <auth>. If a
