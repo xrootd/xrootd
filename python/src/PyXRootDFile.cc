@@ -31,6 +31,8 @@
 #include "XrdCl/XrdClFile.hh"
 #include "XrdCl/XrdClFileSystem.hh"
 
+#include <limits>
+
 namespace PyXRootD
 {
 
@@ -647,8 +649,18 @@ namespace PyXRootD
     offset = (uint64_t)tmp_offset;
     size = (uint32_t)tmp_size;
 
+    if ( buffsize > std::numeric_limits<uint32_t>::max() ) {
+      PyErr_SetString( PyExc_ValueError, "buffer is too large" );
+      return NULL;
+    }
+
     if (!size) {
       size = buffsize;
+    }
+
+    if ( size > buffsize ) {
+      PyErr_SetString( PyExc_ValueError, "size is larger than the buffer" );
+      return NULL;
     }
 
     if ( callback && callback != Py_None ) {
@@ -847,6 +859,12 @@ namespace PyXRootD
          (char**) kwlist, &buffer, &buffSize, ConvertTimeout, &timeout,
          &callback ) )
       return NULL;
+
+    if ( buffSize < 0 || buffSize > std::numeric_limits<uint32_t>::max() )
+    {
+      PyErr_SetString( PyExc_ValueError, "fcntl argument is too large" );
+      return NULL;
+    }
 
     XrdCl::Buffer arg; arg.Append( buffer, buffSize );
 
