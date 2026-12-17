@@ -487,6 +487,12 @@ int XrdOucStream::Exec(char **parm, int inrd, int efd)
     //
     const bool closeLog = (!efd || (efd == -2 && inrd >= 0)) && Child_log >= 0;
 
+    // The parent closes the ends of the pipes which it made for the child.
+    // With inrd < 0, the child uses the attached descriptors FD and FE, which
+    // the stream keeps and Close() closes.
+    //
+    const bool closePipes = inrd >= 0;
+
     // Fork a process first so we can pick up the next request. We also
     // set the process group in case the child hasn't been able to do so.
     // Make sure only one fork occurs at any one time (we are the only one).
@@ -495,13 +501,15 @@ int XrdOucStream::Exec(char **parm, int inrd, int efd)
     if ((child = fork()))
        {if (child < 0)
            {int rc = errno;
-            close(Child_in); close(Child_out);
+            if (closePipes) {close(Child_in); close(Child_out);}
             if (closeLog) close(Child_log);
             forkMutex.UnLock();
             return Err(Exec, rc, "fork request process for", parm[0]);
            }
-                  close(Child_out);
-        if (inrd) close(Child_in );
+        if (closePipes)
+           {          close(Child_out);
+            if (inrd) close(Child_in );
+           }
         if (closeLog) close(Child_log);
         forkMutex.UnLock();
         setpgid(child, child);

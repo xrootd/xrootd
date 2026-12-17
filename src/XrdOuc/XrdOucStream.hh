@@ -92,7 +92,8 @@ void         Echo(bool capture);
 // will return the standard output of the executed command. If inrd=1 then
 // standardin is redirected so that subqseuent Put() calls write to the
 // process via standard in. When inrd=-1 then the current attached FD's are
-// used to redirect STDIN and STDOUT of the child process. Standard error
+// used to redirect STDIN and STDOUT of the child process; the stream keeps
+// them open. Standard error
 // is handled as determined by the efd argument:
 // efd < 0 -> How to handle the current stderr file decriptor:
 //            -1 The current stderr file decriptor is unchanged.
