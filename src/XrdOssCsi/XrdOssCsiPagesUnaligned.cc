@@ -549,7 +549,7 @@ int XrdOssCsiPages::StoreRangeUnaligned(XrdOssDF *const fd, const void *buff, co
    const size_t p2_off = (offset+blen) % XrdSys::PageSize;
 
    bool hasprepage = false;
-   uint32_t prepageval;
+   uint32_t prepageval = 0;
 
    // deal with partial first page
    if ( p1_off>0 || blen < static_cast<size_t>(XrdSys::PageSize) )
