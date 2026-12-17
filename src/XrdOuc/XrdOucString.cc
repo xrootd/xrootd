@@ -755,7 +755,8 @@ int XrdOucString::replace(const char *s1, const char *s2, int from, int to)
       return 0;
 
    // length of replacing string
-   int l2 = s2 ? strlen(s2) : 0;
+   if (!s2) s2 = "";   // a null s2 erases s1
+   int l2 = strlen(s2);
 
    // If new string is longer we need the positions of the occurrences,
    // from the start as in the other cases

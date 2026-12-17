@@ -323,7 +323,8 @@ int XrdOucUtils::doIf(XrdSysError *eDest, XrdOucStream &Config,
        //
        isDef = 0;
        while(val && *val == '?')
-            {if (*(val+1) == '~' ? getenv(val+2) : theEnv->Get(val+1)) isDef=1;
+            {if (*(val+1) == '~' ? getenv(val+2) != 0
+                                 : theEnv && theEnv->Get(val+1)) isDef=1;
              val = Config.GetWord();
             }
        if (!val || !isDef) return isDef;

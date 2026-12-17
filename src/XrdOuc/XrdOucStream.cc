@@ -1094,8 +1094,10 @@ bool XrdOucStream::docont()
    if (theWord && strcmp(theWord, "if"))
       return Echo(EINVAL, "expecting 'if' but found", theWord);
 
-// Process the 'if'
+// Process the 'if'. Close() deletes the instance information.
 //
+   if (theWord && !myInfo)
+      return Echo(EINVAL, "instance information missing for 'if'.");
    if (theWord && !XrdOucUtils::doIf(Eroute, *this, "continue directive",
                                 myInfo->myHost,myInfo->myName,myInfo->myExec))
       return true;
@@ -1168,6 +1170,11 @@ bool XrdOucStream::docontD(const char *path, XrdOucTList *tlP)
    static const mode_t isXeq = S_IXUSR | S_IXGRP | S_IXOTH;
    XrdOucNSWalk nsWalk(Eroute, path, 0, XrdOucNSWalk::retFile);
    int rc;
+
+// The list of files is in the instance information, which Close() deletes
+//
+   if (!myInfo)
+      return Echo(EINVAL, "instance information missing for 'continue'", path);
 
 // Get all of the file entries in this directory
 //
@@ -1326,9 +1333,14 @@ char *XrdOucStream::doif()
 //
    snprintf(ifLine, sizeof(ifLine), "%s", token);
 
-// Check if we should continue
+// Check if we should continue. Close() deletes the instance information.
 //
    sawif = 1; skpel = 0;
+   if (!myInfo)
+      {if (Eroute) Eroute->Emsg("Stream", "instance information missing for 'if'.");
+       ecode = EINVAL;
+       return 0;
+      }
    if ((rc = XrdOucUtils::doIf(Eroute,*this,"if directive",
                                myInfo->myHost,myInfo->myName,myInfo->myExec)))
       {if (rc >= 0) skpel = 1;
