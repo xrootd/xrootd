@@ -128,7 +128,7 @@ struct BuffSlot
 BuffSlot *bSlot;
 int       incBsz;
 int       shfBsz;
-int       rndBsz;
+int       rndBsz; // Retained for binary compatibility.
 int       maxBsz;
 int       slots;
 };

@@ -31,6 +31,7 @@
 
 #include <sys/types.h>
 #include <signal.h>
+#include <chrono>
 #include <cstdlib>
 #ifdef WIN32
 #include "XrdSys/XrdWin32.hh"
@@ -79,6 +80,20 @@ int          Detach() {int oldFD = FD; FD = FE = -1; return oldFD;}
 // function only when you need to find out the ending status of the command.
 //
 int          Drain();
+
+// Close the pipe feeding the child's stdin while leaving its output readable.
+//
+void         CloseInput();
+
+// Reap the child by the deadline. Return the wait status or negative errno.
+// On timeout the stream still owns the child.
+//
+int          WaitUntil(std::chrono::steady_clock::time_point deadline);
+
+// Kill the process group and transfer responsibility for reaping its child.
+// Return the child's PID, or zero if the stream owns no child.
+//
+pid_t        Terminate();
 
 // Display last valid line if variable substitution enabled. Fully formed
 // input lines are displayed if 'set -v' was encountered (only when using

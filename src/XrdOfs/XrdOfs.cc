@@ -2279,14 +2279,33 @@ int XrdOfs::prepare(      XrdSfsPrep       &pargs,      // In
    XrdOucTList *tp = pargs.paths;
    int retc;
 
-// Run through the paths to make sure client can read each one unless we aren't
-// supposed to apply authorization.
+// Keep the final path's verified identity available to the prepare handler
+// during this call. Restore the login identity on return, even on failure.
+//
+   struct LoginIdentityRestore
+          {const XrdSecEntity *entity;
+           ~LoginIdentityRestore()
+              {if (entity) XrdSecEntityXtra::ResetRequestIdentity(*entity);}
+          } restoreIdentity{prepAuth && tp ? client : nullptr};
+
+// Keep the historical read requirement for sites using OFS authorization.
+// A prepare plugin can opt out and apply operation-specific stage or poll
+// privileges itself.
 //
    if (prepAuth)
-      while(tp)
-           {AUTHORIZE(client,0,AOP_Read,"prepare",tp->text,out_error);
+      {XrdOucTList *opaque = pargs.oinfo;
+       while(tp)
+           {XrdOucEnv pathEnv(opaque ? opaque->text : nullptr, 0, client);
+
+// Each path has its own opaque credentials. As in rename(), start each check
+// with the connection's login identity.
+//
+            if (client) XrdSecEntityXtra::ResetRequestIdentity(*client);
+            AUTHORIZE(client,&pathEnv,AOP_Read,"prepare",tp->text,out_error);
             tp = tp->next;
+            if (opaque) opaque = opaque->next;
            }
+      }
 
 // If there is a prepare plugin, invoke it and return the result.
 //

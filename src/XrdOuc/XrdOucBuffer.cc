@@ -28,6 +28,7 @@
 /* specific prior written permission of the institution or contributor.       */
 /******************************************************************************/
   
+#include <new>
 #ifndef WIN32
 #include <unistd.h>
 #endif
@@ -103,10 +104,11 @@ XrdOucBuffer *XrdOucBuffPool::Alloc(int bsz)
   XrdOucBuffer  *bP;
   int snum;
 
-// Compute buffer slot
+// Each slot includes its upper bound: 1 through incBsz use slot zero,
+// incBsz+1 through 2*incBsz use slot one, and so on.
 //
-   snum = (bsz <= incBsz ? 0 : (bsz + rndBsz) >> shfBsz);
-   if (snum >= slots) return 0;
+   if (bsz > maxBsz) return 0;
+   snum = bsz <= 0 ? 0 : (bsz - 1) >> shfBsz;
    sP = &bSlot[snum];
 
 // Lock the data area
@@ -120,7 +122,7 @@ XrdOucBuffer *XrdOucBuffPool::Alloc(int bsz)
        bP->buffPool = this;
        sP->numbuff--;
       } else {
-       if ((bP = new XrdOucBuffer(this, snum)))
+       if ((bP = new (std::nothrow) XrdOucBuffer(this, snum)))
           {int mema;
            if (sP->size >= alignit) mema = alignit;
               else if (sP->size > 2048) mema = 4096;
