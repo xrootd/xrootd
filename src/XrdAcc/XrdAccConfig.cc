@@ -708,7 +708,7 @@ int XrdAccConfig::ConfigDBrec(XrdSysError &Eroute,
    else if (alluser) isDup = tabs.Z_List != 0;
    else if (anyuser) isDup = tabs.X_List != 0;
    else if (hp)      isDup = hp->Find(authid) != 0;
-   else    {if (!(sp = tabs.S_Hash->Find(authid)))
+   else    {if (!tabs.S_Hash || !(sp = tabs.S_Hash->Find(authid)))
                {Eroute.Emsg("ConfigXeq", "Missing id definition -", authid);
                 return -1;
                }
