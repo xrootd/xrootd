@@ -80,6 +80,14 @@ int          Detach() {int oldFD = FD; FD = FE = -1; return oldFD;}
 //
 int          Drain();
 
+// Send the signal sig to the process group of the command of Exec(), without
+// a wait for its end. Drain() then gets the ending status. The caller must
+// make sure that no Drain() runs at the same time: after Drain(), the system
+// can give the process ID to another process. Returns 0 upon success or -1
+// with errno set (ESRCH when no command runs).
+//
+int          Kill(int sig);
+
 // Display last valid line if variable substitution enabled. Fully formed
 // input lines are displayed if 'set -v' was encountered (only when using
 // the GetxxxWord() methods),

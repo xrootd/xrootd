@@ -28,6 +28,7 @@
 /******************************************************************************/
 
 #include <cctype>
+#include <cerrno>
 #include <fcntl.h>
 #include <cstdlib>
 #include <cstring>
@@ -384,6 +385,20 @@ int XrdOucStream::Drain()
     }
 #endif
     return Status;
+}
+
+/******************************************************************************/
+/*                                  K i l l                                   */
+/******************************************************************************/
+
+int XrdOucStream::Kill(int sig)
+{
+    if (!child) {errno = ESRCH; return -1;}
+#ifndef WIN32
+    return kill(-child, sig);
+#else
+    return TerminateProcess((HANDLE)child, 0) ? 0 : -1;
+#endif
 }
 
 /******************************************************************************/
