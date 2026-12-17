@@ -133,15 +133,14 @@ const char *XrdOssPath::Extract(char *path, char *lbuf, int &lbsz)
   
 char *XrdOssPath::genPath(const char *inPath, const char *cgrp, char *sfx)
 {
-   char *dirP, cgbuff[XrdOssSpace::minSNbsz], pbuff[MAXPATHLEN+64], *pP = pbuff;
+   char *dirP, cgbuff[XrdOssSpace::minSNbsz], pbuff[MAXPATHLEN+64];
    int n;
 
 // Check if the group name is already in the path
 //
    strcpy(pbuff, inPath); strcpy(cgbuff, cgrp); strcat(cgbuff, "/");
-   do {if ((dirP = index(pP, '/')) && !strcmp(dirP+1, cgbuff)) break;
-       pP = dirP+1;
-      } while(dirP);
+   for (dirP = index(pbuff, '/'); dirP; dirP = index(dirP+1, '/'))
+       if (!strcmp(dirP+1, cgbuff)) break;
 
 // If the group name is not in the path, add the group name to it.
 //
