@@ -434,8 +434,9 @@ static int xrootdfs_mknod(const char *path, mode_t mode, dev_t rdev)
     XrdFfsPosix_close(fd);
     if (xrootdfs.cns != NULL)
     {
-        xrootdfs_do_create(path, xrootdfs.cns, O_CREAT | O_EXCL, false, &fd);
-        XrdFfsPosix_close(fd);
+        int cnsfd;
+        if (xrootdfs_do_create(path, xrootdfs.cns, O_CREAT | O_EXCL, false, &cnsfd) == 0)
+            XrdFfsPosix_close(cnsfd);
     }
     return res;
 }
@@ -463,8 +464,9 @@ static int xrootdfs_create(const char *path, mode_t mode, struct fuse_file_info 
     XrdFfsWcache_create(fd, fi->flags);    // Unlike mknod and like open, prepare wcache.
     if (xrootdfs.cns != NULL)
     {
-        xrootdfs_do_create(path, xrootdfs.cns, O_CREAT | O_EXCL, false, &fd);
-        XrdFfsPosix_close(fd);
+        int cnsfd;
+        if (xrootdfs_do_create(path, xrootdfs.cns, O_CREAT | O_EXCL, false, &cnsfd) == 0)
+            XrdFfsPosix_close(cnsfd);
     }
     return res;
 }
