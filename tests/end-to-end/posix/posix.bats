@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 
 # The preload library of XrdPosix, which makes POSIX calls of a program work
-# with root:// URLs, through the helpers xrdposix-cat, xrdposix-mkdir,
-# xrdposix-open, xrdposix-statx, xrdposix-unlink and xrdposix-writev. Each
-# test has its own server.
+# with root:// URLs, through the helpers xrdposix-cat, xrdposix-lstat,
+# xrdposix-mkdir, xrdposix-open, xrdposix-statx, xrdposix-unlink and
+# xrdposix-writev. Each test has its own server.
 
 load ../setup/server.bash
 
@@ -14,6 +14,9 @@ load ../setup/server.bash
 if [[ -n "${LD_PRELOAD:-}" ]]; then
     xrdposix-cat() {
         LD_PRELOAD="libXrdPosixPreload.so:$LD_PRELOAD" command xrdposix-cat "$@"
+    }
+    xrdposix-lstat() {
+        LD_PRELOAD="libXrdPosixPreload.so:$LD_PRELOAD" command xrdposix-lstat "$@"
     }
     xrdposix-mkdir() {
         LD_PRELOAD="libXrdPosixPreload.so:$LD_PRELOAD" command xrdposix-mkdir "$@"
@@ -215,6 +218,27 @@ require_long_paths() {
     [ ! -L vmp/remote.txt ]
     [ -f local.txt ]
     [ -f "$SERVER_DATA/remote.txt" ]
+}
+
+# The stat calls which do not follow a link take a local link as the link
+# itself, as unlink does
+@test "lstat, fstatat and statx of a local link in a local directory below a virtual mount point report the link" {
+    mkdir vmp
+    local vmp="$(cd vmp && pwd -P)"
+    ln -s "$BATS_TEST_TMPDIR/local.txt" vmp/remote.txt
+    for opt in "" -a; do
+        XROOTD_VMP="localhost:$SERVER_PORT:$vmp/=/" run -0 xrdposix-lstat $opt "$vmp/remote.txt"
+        assert_output link
+    done
+    if [[ "$(uname)" == Linux ]]; then
+        XROOTD_VMP="localhost:$SERVER_PORT:$vmp/=/" run -0 xrdposix-statx "$vmp/remote.txt"
+        assert_output --partial 'symbolic link'
+    fi
+}
+
+@test "lstat of a file below a virtual mount point reports the file of the server" {
+    XROOTD_VMP="localhost:$SERVER_PORT:/xrootd/=/" run -0 xrdposix-lstat /xrootd/remote.txt
+    assert_output file
 }
 
 # A path which ends with "/", "/." or "/.." names a directory, which unlink

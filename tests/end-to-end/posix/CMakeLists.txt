@@ -1,6 +1,9 @@
 add_executable(xrdposix-cat cat.cc)
 target_link_libraries(xrdposix-cat XrdPosixPreload)
 
+add_executable(xrdposix-lstat lstat.cc)
+target_link_libraries(xrdposix-lstat XrdPosixPreload)
+
 add_executable(xrdposix-mkdir mkdir.cc)
 target_link_libraries(xrdposix-mkdir XrdPosixPreload)
 
