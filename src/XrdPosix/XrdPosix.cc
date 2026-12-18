@@ -208,6 +208,46 @@ static bool XrdOpenNoFollow(int oflag)
   return (oflag & O_NOFOLLOW) || (oflag & (O_CREAT|O_EXCL)) == (O_CREAT|O_EXCL);
 }
 
+// XrdResolveLink for these calls, which never follows the final component:
+// a link there, also one which appeared after the check of XrdIsLocalLink,
+// is never followed to a remote target. A final component which exists is
+// appended to the resolution of its parent, and the path of one which does
+// not is taken as it is written, as XrdResolveLink does for it. A final "",
+// "." or "..", which is no link, is resolved by XrdResolveLink.
+static ssize_t XrdResolveParent(const char *path, char *resolved, size_t rsize)
+{
+  if (!path || !*path || XrdIsURL(path))
+    return XrdResolveLink(path, resolved, rsize);
+  const char *slash = strrchr(path, '/');
+  const char *base = (slash ? slash + 1 : path);
+  if (!*base || !strcmp(base, ".") || !strcmp(base, ".."))
+    return XrdResolveLink(path, resolved, rsize);
+
+  char c;
+  if (readlink(path, &c, 1) < 0 && errno != EINVAL) {
+    if (errno == ENAMETOOLONG) return XrdResolveLocal(resolved, rsize);
+    if (errno != ENOENT) return -1;
+    if (strlcpy(resolved, path, rsize) >= rsize)
+      return XrdResolveLocal(resolved, rsize);
+    return strlen(resolved);
+  }
+
+  char dir[2049];
+  size_t dlen = (!slash ? 0 : slash == path ? 1 : (size_t)(slash - path));
+  if (dlen >= sizeof(dir)) return XrdResolveLocal(resolved, rsize);
+  if (dlen) memcpy(dir, path, dlen);
+     else dir[dlen++] = '.';
+  dir[dlen] = 0;
+  char *rdir = realpath(dir, nullptr);
+  if (!rdir)
+    return (errno == ENAMETOOLONG ? XrdResolveLocal(resolved, rsize) : -1);
+  int n = snprintf(resolved, rsize, "%s%s%s", rdir,
+                   (strcmp(rdir, "/") ? "/" : ""), base);
+  free(rdir);
+  if (n < 0 || (size_t)n >= rsize) return XrdResolveLocal(resolved, rsize);
+  return n;
+}
+
 // A path which ends with "/", "/." or "/.." names a directory, which unlink(2)
 // never removes: the system refuses it, also for "link/", whose final link it
 // would otherwise follow. Below a virtual mount point, the path ends before
@@ -741,7 +781,7 @@ ssize_t XrdPosix_Lgetxattr (const char *path, const char *name, void *value, siz
   if (path && XrdIsLocalLink(path))
     return Xunix.Lgetxattr(path, name, value, size);
 
-  ssize_t res=XrdResolveLink(path, unref, sizeof(unref));
+  ssize_t res=XrdResolveParent(path, unref, sizeof(unref));
   if (res < 0) return res;
 
   if (XrootPath.URL(unref, 0, 0)) {errno = ENOTSUP; return -1;}
@@ -812,7 +852,7 @@ int XrdPosix_Mkdir(const char *path, mode_t mode)
 //
    if (path && XrdIsLocalLink(path)) return Xunix.Mkdir(path, mode);
 
-   ssize_t res=XrdResolveLink(path, unref, sizeof(unref));
+   ssize_t res=XrdResolveParent(path, unref, sizeof(unref));
    if (res < 0) return res;
 
 // Return the results of a mkdir of a Unix file system
@@ -844,7 +884,9 @@ int XrdPosix_Open(const char *path, int oflag, ...)
    //
    myPath = 0;
    if (!(path && XrdOpenNoFollow(oflag) && XrdIsLocalLink(path)))
-     {ssize_t res=XrdResolveLink(path, unref, sizeof(unref));
+     {ssize_t res = (XrdOpenNoFollow(oflag)
+                     ? XrdResolveParent(path, unref, sizeof(unref))
+                     : XrdResolveLink(path, unref, sizeof(unref)));
       if (res < 0) return res;
       myPath = XrootPath.URL(unref, buff, sizeof(buff));
      }
@@ -889,7 +931,9 @@ int XrdPosix_Openat(int dirfd, const char *path, int flag, ...)
   //
   myPath = 0;
   if (!(path && XrdOpenNoFollow(flag) && XrdIsLocalLink(path, dirfd))) {
-    ssize_t res=XrdResolveLink(path, unref, sizeof(unref));
+    ssize_t res = (XrdOpenNoFollow(flag)
+                   ? XrdResolveParent(path, unref, sizeof(unref))
+                   : XrdResolveLink(path, unref, sizeof(unref)));
     if (res < 0) return res;
     myPath = XrootPath.URL(unref, buff, sizeof(buff));
   }
@@ -1340,7 +1384,7 @@ int XrdPosix_Unlink(const char *path)
       return Xunix.Unlink(path);
    }
 
-   ssize_t res=XrdResolveLink(path, unref, sizeof(unref));
+   ssize_t res=XrdResolveParent(path, unref, sizeof(unref));
    if (res < 0) return res;
 
 // Return the result of a unlink of a Unix file
