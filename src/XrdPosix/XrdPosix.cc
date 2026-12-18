@@ -111,6 +111,17 @@ static inline void fseteof(FILE *fp)
 /******************************************************************************/
 /*                       X r d R e s o l v e L i n k                          */
 /******************************************************************************/
+// A resolution which does not fit the buffers, as of a path in a deep
+// directory, is not cut, as the cut path would name another file. The path
+// is then local: the caller hands its own path to the system, which resolves
+// it as it can. "." maps to no virtual mount point, as they are absolute, nor
+// to a URL.
+static ssize_t XrdResolveLocal(char *resolved, size_t rsize)
+{
+  strlcpy(resolved, ".", rsize);
+  return 1;
+}
+
 static ssize_t XrdResolveLink(const char *path, char *resolved, size_t rsize)
 {
   // Make sure a path was passed
@@ -127,7 +138,7 @@ static ssize_t XrdResolveLink(const char *path, char *resolved, size_t rsize)
     return -1;
   }
 
-  // A path which does not fit filename fails: cut, it would name another file
+  // A path which does not fit filename is local, see XrdResolveLocal
   //
   char unref[2049], filename[2049];
   char *result = realpath(path, nullptr);
@@ -135,30 +146,22 @@ static ssize_t XrdResolveLink(const char *path, char *resolved, size_t rsize)
   if (result) {
     size_t rlen = strlcpy(filename, result, sizeof(filename));
     free(result);
-    if (rlen >= sizeof(filename)) {
-      errno = ENAMETOOLONG;
-      return -1;
-    }
+    if (rlen >= sizeof(filename)) return XrdResolveLocal(resolved, rsize);
   } else {
     bzero(filename, sizeof(filename));
     bzero(unref, sizeof(unref));
 
-    if (strlcpy(filename, path, sizeof(filename)) >= sizeof(filename)) {
-      errno = ENAMETOOLONG;
-      return -1;
-    }
+    if (strlcpy(filename, path, sizeof(filename)) >= sizeof(filename))
+      return XrdResolveLocal(resolved, rsize);
 
     // if it is a link, follow it until the end. readlink() adds no NUL: the
     // last byte of unref stays 0. A target which fills the rest may be cut,
-    // and thus name another file: it is not followed.
+    // and thus name another file: it is not followed, but local.
     int i = 0;
     ssize_t n;
     errno = 0;
     while ((n = readlink(filename, unref, sizeof(unref) - 1)) > 0 && ++i < 10) {
-      if (n >= (ssize_t)sizeof(unref) - 1) {
-        errno = ENAMETOOLONG;
-        return -1;
-      }
+      if (n >= (ssize_t)sizeof(unref) - 1) return XrdResolveLocal(resolved, rsize);
       strlcpy(filename, unref, sizeof(filename));
       bzero(unref, sizeof(unref)); // reset unref buffer
     }
@@ -172,10 +175,7 @@ static ssize_t XrdResolveLink(const char *path, char *resolved, size_t rsize)
       return -1;
   }
   size_t len = strlen(filename);
-  if (len >= rsize) {
-    errno = ENAMETOOLONG;
-    return -1;
-  }
+  if (len >= rsize) return XrdResolveLocal(resolved, rsize);
   strlcpy(resolved, filename, rsize);
   return len;
 }
@@ -960,7 +960,7 @@ long XrdPosix_Pathconf(const char *path, int name)
   if (res < 0) return res;
 
   return (XrootPath.URL(unref, 0, 0) ? Xunix.Pathconf("/tmp", name)
-	                              : Xunix.Pathconf(unref,   name));
+	                              : Xunix.Pathconf(path,    name));
 }
 }
 

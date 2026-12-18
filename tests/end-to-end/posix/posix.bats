@@ -280,9 +280,9 @@ require_statx() {
     assert_output --partial 'File name too long'
 }
 
-# A path which does not fit the buffers of XrdPosix fails: cut at 2048 bytes,
-# "$dir/abcdef" would name the file "$dir/ab"
-@test "cat of a path longer than 2048 bytes fails instead of printing another file" {
+# A path whose resolution does not fit the buffers of XrdPosix is local, and
+# not cut: cut at 2048 bytes, "$dir/abcdef" would name the file "$dir/ab"
+make_deep_dir() {
     local dir
     dir="$(pwd -P)"
     while (( ${#dir} + 201 <= 2043 )); do
@@ -293,8 +293,20 @@ require_statx() {
     mkdir -p "$dir"
     echo 'This is another file.' > "$dir/ab"
     echo 'This is the file.' > "$dir/abcdef"
-    run ! xrdposix-cat "$dir/abcdef"
-    assert_output --partial 'File name too long'
+    echo "$dir"
+}
+
+@test "cat of a path longer than 2048 bytes prints the file, not another one" {
+    local dir
+    dir="$(make_deep_dir)"
+    run -0 xrdposix-cat "$dir/abcdef"
+    assert_output 'This is the file.'
+}
+
+@test "cat of a relative path in a directory deeper than 2048 bytes prints the file" {
+    cd "$(make_deep_dir)"
+    run -0 xrdposix-cat abcdef
+    assert_output 'This is the file.'
 }
 
 # open with O_NOFOLLOW, or with O_CREAT and O_EXCL, does not follow a link in
