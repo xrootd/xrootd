@@ -127,17 +127,26 @@ static ssize_t XrdResolveLink(const char *path, char *resolved, size_t rsize)
     return -1;
   }
 
+  // A path which does not fit filename fails: cut, it would name another file
+  //
   char unref[2049], filename[2049];
   char *result = realpath(path, nullptr);
 
   if (result) {
-    strlcpy(filename, result, sizeof(filename));
+    size_t rlen = strlcpy(filename, result, sizeof(filename));
     free(result);
+    if (rlen >= sizeof(filename)) {
+      errno = ENAMETOOLONG;
+      return -1;
+    }
   } else {
     bzero(filename, sizeof(filename));
     bzero(unref, sizeof(unref));
 
-    strlcpy(filename, path, sizeof(filename));
+    if (strlcpy(filename, path, sizeof(filename)) >= sizeof(filename)) {
+      errno = ENAMETOOLONG;
+      return -1;
+    }
 
     // if it is a link, follow it until the end. readlink() adds no NUL: the
     // last byte of unref stays 0. A target which fills the rest may be cut,
@@ -163,7 +172,7 @@ static ssize_t XrdResolveLink(const char *path, char *resolved, size_t rsize)
       return -1;
   }
   size_t len = strlen(filename);
-  if (len > rsize) {
+  if (len >= rsize) {
     errno = ENAMETOOLONG;
     return -1;
   }
