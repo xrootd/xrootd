@@ -208,6 +208,16 @@ static bool XrdOpenNoFollow(int oflag)
   return (oflag & O_NOFOLLOW) || (oflag & (O_CREAT|O_EXCL)) == (O_CREAT|O_EXCL);
 }
 
+// open(2) takes a mode with O_CREAT, and with O_TMPFILE where it exists, as
+// __OPEN_NEEDS_MODE of glibc says
+static bool XrdOpenNeedsMode(int oflag)
+{
+#ifdef O_TMPFILE
+  if ((oflag & O_TMPFILE) == O_TMPFILE) return true;
+#endif
+  return (oflag & O_CREAT) != 0;
+}
+
 // XrdResolveLink for these calls, which never follows the final component:
 // a link there, also one which appeared after the check of XrdIsLocalLink,
 // is never followed to a remote target. A final component which exists is
@@ -896,7 +906,7 @@ int XrdPosix_Open(const char *path, int oflag, ...)
    // a link which appeared since the check above.
    //
    if (!myPath)
-     {if (!(oflag & O_CREAT)) return Xunix.Open64(path, oflag);
+     {if (!XrdOpenNeedsMode(oflag)) return Xunix.Open64(path, oflag);
        va_start(ap, oflag);
        mode = va_arg(ap, int);
        va_end(ap);
@@ -940,7 +950,7 @@ int XrdPosix_Openat(int dirfd, const char *path, int flag, ...)
 
   if (!myPath){
     mode_t mode = 0;
-    if (flag & (O_CREAT)) {
+    if (XrdOpenNeedsMode(flag)) {
       va_start(ap, flag);
       mode = va_arg(ap, int);
       va_end(ap);
