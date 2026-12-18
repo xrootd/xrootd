@@ -7,6 +7,11 @@
 
 load ../../setup/server.bash
 
+# A copy which hangs would wait for the time limit of CTest. A copy takes
+# less than one second.
+# shellcheck disable=SC2034 # BATS reads it
+BATS_TEST_TIMEOUT=60
+
 setup_file() {
 	start_server dst tpc.cfg
 	TPC_DN=$(id -un) start_server srcuser tpc.cfg allow-dn.cfg

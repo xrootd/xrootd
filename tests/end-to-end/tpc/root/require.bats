@@ -7,6 +7,11 @@
 
 load ../../setup/server.bash
 
+# A copy which hangs would wait for the time limit of CTest. A copy takes
+# less than one second.
+# shellcheck disable=SC2034 # BATS reads it
+BATS_TEST_TIMEOUT=60
+
 # The client and the copy program of the destination trust the CA of the
 # certificate of the servers with TLS
 export X509_CERT_DIR=$CREDENTIALS
