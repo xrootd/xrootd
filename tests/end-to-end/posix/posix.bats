@@ -350,6 +350,17 @@ make_deep_dir() {
     [ "$(cat "$SERVER_DATA/new.txt")" = 'Hello, world.' ]
 }
 
+# A path below a virtual mount point whose URL does not fit the buffer of
+# XrdPosix stays local: its URL is not written past the buffer
+@test "cat of a path below a virtual mount point whose URL just does not fit fails" {
+    require_long_paths
+    local path
+    path="/xrootd/$(printf 'a/%.0s' {1..1014})"
+    [ "${#path}" -eq 2036 ]
+    XROOTD_VMP="localhost:$SERVER_PORT:/xrootd/=/" run -1 xrdposix-cat "$path"
+    assert_output --partial 'No such file or directory'
+}
+
 # A relative path is never mapped to a virtual mount point as an absolute one:
 # "d/xrootd/new.txt" names no file below /xrootd/
 @test "open of a relative path whose first component has one character creates the local file" {
