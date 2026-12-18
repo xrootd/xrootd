@@ -139,10 +139,17 @@ static ssize_t XrdResolveLink(const char *path, char *resolved, size_t rsize)
 
     strlcpy(filename, path, sizeof(filename));
 
-    // if it is a link, follow it until the end
+    // if it is a link, follow it until the end. readlink() adds no NUL: the
+    // last byte of unref stays 0. A target which fills the rest may be cut,
+    // and thus name another file: it is not followed.
     int i = 0;
+    ssize_t n;
     errno = 0;
-    while (readlink(filename, unref, sizeof(unref)) > 0 && ++i < 10) {
+    while ((n = readlink(filename, unref, sizeof(unref) - 1)) > 0 && ++i < 10) {
+      if (n >= (ssize_t)sizeof(unref) - 1) {
+        errno = ENAMETOOLONG;
+        return -1;
+      }
       strlcpy(filename, unref, sizeof(filename));
       bzero(unref, sizeof(unref)); // reset unref buffer
     }
