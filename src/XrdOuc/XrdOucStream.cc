@@ -528,7 +528,8 @@ int XrdOucStream::Exec(char **parm, int inrd, int efd)
            {if (dup2(Child_in, STDIN_FILENO) < 0)
                {Erx(Exec, errno, "setting up standard in for " <<parm[0]);
                 _exit(255);
-               } else if (Child_in != Child_out) close(Child_in);
+               } else if (Child_in != Child_out && Child_in != Child_log)
+                         close(Child_in);
            }
        }
 
