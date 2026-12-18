@@ -501,6 +501,7 @@ int XrdOucStream::Exec(char **parm, int inrd, int efd)
     if ((child = fork()))
        {if (child < 0)
            {int rc = errno;
+            child = 0;
             if (closePipes) {close(Child_in); close(Child_out);}
             if (closeLog) close(Child_log);
             forkMutex.UnLock();
