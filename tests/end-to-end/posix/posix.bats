@@ -369,6 +369,17 @@ make_deep_dir() {
     [ ! -e "$SERVER_DATA/new.txt" ]
 }
 
+# open with O_TMPFILE takes a mode, as with O_CREAT
+@test "open with O_TMPFILE gives the file its mode" {
+    [[ "$(uname)" == Linux ]] || skip 'O_TMPFILE is only on Linux'
+    umask 022
+    mkdir dir
+    for opt in "" -a; do
+        run -0 xrdposix-open -t $opt dir
+        assert_output 640
+    done
+}
+
 # The calls which do not follow the final component do not follow it when
 # they map the path either, also where the check for a local link does not
 # see it: openat looks below its directory, the mapping below the current one
