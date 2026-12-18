@@ -301,9 +301,10 @@ char *XrdPosixXrootPath::URL(const char *path, char *buff, int blen)
           }  else return 0;
       }
 
-// Check if this path starts with one or our known paths
+// Check if this path starts with one or our known paths. Repeated leading
+// slashes count as one; a relative path, as "d/name", stays relative.
 //
-   while(*(path+1) == '/') path++;
+   while(*path == '/' && *(path+1) == '/') path++;
    while(xpnow)
         if (!strncmp(path, xpnow->path, xpnow->plen)) break;
            else xpnow = xpnow->next;

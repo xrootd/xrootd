@@ -15,7 +15,8 @@
 
 /* Open path for writing, with O_CREAT and O_TRUNC, and write a line to it.
  * -x adds O_EXCL, -n adds O_NOFOLLOW, -a calls openat() with AT_FDCWD
- * instead of open(), and -d dir calls openat() below the directory dir. */
+ * instead of open(), -d dir calls openat() below the directory dir, and
+ * -C dir changes to the directory dir first, through chdir(). */
 int main(int argc, char *argv[])
 {
   int flags = O_WRONLY | O_CREAT | O_TRUNC;
@@ -27,6 +28,13 @@ int main(int argc, char *argv[])
     if (!strcmp(argv[i], "-x")) flags |= O_EXCL;
     else if (!strcmp(argv[i], "-n")) flags |= O_NOFOLLOW;
     else if (!strcmp(argv[i], "-a")) at = true;
+    else if (!strcmp(argv[i], "-C") && i < argc - 2) {
+      ++i;
+      if (chdir(argv[i]) == -1) {
+        fprintf(stderr, "%s: %s: %s\n", argv[0], argv[i], strerror(errno));
+        exit(EXIT_FAILURE);
+      }
+    }
     else if (!strcmp(argv[i], "-d") && i < argc - 2) {
       at = true;
       ++i;
@@ -39,7 +47,8 @@ int main(int argc, char *argv[])
   }
 
   if (i != argc - 1) {
-    fprintf(stderr, "usage: %s [-x] [-n] [-a | -d dir] path\n", argv[0]);
+    fprintf(stderr, "usage: %s [-C dir] [-x] [-n] [-a | -d dir] path\n",
+            argv[0]);
     exit(EXIT_FAILURE);
   }
 
