@@ -120,6 +120,13 @@ static ssize_t XrdResolveLink(const char *path, char *resolved, size_t rsize)
     return -1;
   }
 
+  // An empty path names no file, as for the system
+  //
+  if (!*path) {
+    errno = ENOENT;
+    return -1;
+  }
+
   char unref[2049], filename[2049];
   char *result = realpath(path, nullptr);
 

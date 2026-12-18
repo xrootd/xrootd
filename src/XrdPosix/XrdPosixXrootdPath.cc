@@ -277,6 +277,11 @@ char *XrdPosixXrootPath::URL(const char *path, char *buff, int blen)
    char tmpbuff[2048];
    int plen, pathlen = 0;
 
+// An empty path names no file, thus no file of ours. The checks below read
+// the character after the first one, which it does not have.
+//
+   if (!*path) return 0;
+
 // Check if this is a protocol we support
 //
    for (int i = 0; i < ptEnts && XrdPosixGlobals::protoTab[i].name; i++)
