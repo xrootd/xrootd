@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 
 # The preload library of XrdPosix, which makes POSIX calls of a program work
-# with root:// URLs, through the helpers xrdposix-cat, xrdposix-open,
-# xrdposix-statx, xrdposix-unlink and xrdposix-writev. Each test has its own
-# server.
+# with root:// URLs, through the helpers xrdposix-cat, xrdposix-mkdir,
+# xrdposix-open, xrdposix-statx, xrdposix-unlink and xrdposix-writev. Each
+# test has its own server.
 
 load ../setup/server.bash
 
@@ -14,6 +14,9 @@ load ../setup/server.bash
 if [[ -n "${LD_PRELOAD:-}" ]]; then
     xrdposix-cat() {
         LD_PRELOAD="libXrdPosixPreload.so:$LD_PRELOAD" command xrdposix-cat "$@"
+    }
+    xrdposix-mkdir() {
+        LD_PRELOAD="libXrdPosixPreload.so:$LD_PRELOAD" command xrdposix-mkdir "$@"
     }
     xrdposix-open() {
         LD_PRELOAD="libXrdPosixPreload.so:$LD_PRELOAD" command xrdposix-open "$@"
@@ -324,6 +327,27 @@ require_statx() {
 @test "open with O_EXCL of a new path below a virtual mount point creates the file of the server" {
     XROOTD_VMP="localhost:$SERVER_PORT:/xrootd/=/" run -0 xrdposix-open -x /xrootd/new.txt
     [ "$(cat "$SERVER_DATA/new.txt")" = 'Hello, world.' ]
+}
+
+# mkdir does not follow a link in the final component, whatever its target
+@test "mkdir of a stale link to a path below a virtual mount point fails and creates no directory of the server" {
+    ln -s /xrootd/newdir link
+    XROOTD_VMP="localhost:$SERVER_PORT:/xrootd/=/" run ! xrdposix-mkdir link
+    assert_output --partial 'File exists'
+    [ ! -e "$SERVER_DATA/newdir" ]
+    [ -L link ]
+}
+
+@test "mkdir of a stale link to a root URL fails and creates no directory of the server" {
+    ln -s "$SERVER_URL//newdir" link
+    run ! xrdposix-mkdir link
+    assert_output --partial 'File exists'
+    [ ! -e "$SERVER_DATA/newdir" ]
+}
+
+@test "mkdir of a new path below a virtual mount point creates the directory of the server" {
+    XROOTD_VMP="localhost:$SERVER_PORT:/xrootd/=/" run -0 xrdposix-mkdir /xrootd/newdir
+    [ -d "$SERVER_DATA/newdir" ]
 }
 
 @test "writev to a root URL writes all segments, also empty ones" {
