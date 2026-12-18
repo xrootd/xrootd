@@ -807,6 +807,11 @@ int XrdPosix_Mkdir(const char *path, mode_t mode)
    char *myPath, buff[2048];
    char unref[2049];
 
+// Mkdir does not follow a link in the final component: the system refuses a
+// local link there with EEXIST, whatever its target
+//
+   if (path && XrdIsLocalLink(path)) return Xunix.Mkdir(path, mode);
+
    ssize_t res=XrdResolveLink(path, unref, sizeof(unref));
    if (res < 0) return res;
 
