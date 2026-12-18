@@ -263,6 +263,13 @@ require_statx() {
     assert_output --partial 'No such file or directory'
 }
 
+# A link target which does not fit the buffers of XrdPosix is not followed
+@test "cat of a stale link with a target longer than 2048 bytes fails" {
+    ln -s "$(printf 'x%.0s' {1..3000})" link
+    run ! xrdposix-cat link
+    assert_output --partial 'File name too long'
+}
+
 # open with O_NOFOLLOW, or with O_CREAT and O_EXCL, does not follow a link in
 # the final component, whatever its target; -a calls openat instead of open
 @test "open with O_EXCL of a stale link to a path below a virtual mount point fails and creates no file of the server" {
