@@ -341,6 +341,25 @@ make_deep_dir() {
     [ "$(cat "$SERVER_DATA/new.txt")" = 'Hello, world.' ]
 }
 
+# A relative path is never mapped to a virtual mount point as an absolute one:
+# "d/xrootd/new.txt" names no file below /xrootd/
+@test "open of a relative path whose first component has one character creates the local file" {
+    mkdir -p d/xrootd
+    XROOTD_VMP="localhost:$SERVER_PORT:/xrootd/=/" run -0 xrdposix-open d/xrootd/new.txt
+    [ "$(cat d/xrootd/new.txt)" = 'Hello, world.' ]
+    [ ! -e "$SERVER_DATA/new.txt" ]
+}
+
+@test "open of a ./ path after chdir into a directory deeper than 2048 bytes creates the local file" {
+    [[ "$(uname)" == Linux ]] || skip 'only Linux has paths longer than 2048 bytes'
+    local dir
+    dir="$(make_deep_dir)/deeper"
+    mkdir -p "$dir/xrootd"
+    XROOTD_VMP="localhost:$SERVER_PORT:/xrootd/=/" run -0 xrdposix-open -C "$dir" ./xrootd/new.txt
+    [ "$(cat "$dir/xrootd/new.txt")" = 'Hello, world.' ]
+    [ ! -e "$SERVER_DATA/new.txt" ]
+}
+
 # The calls which do not follow the final component do not follow it when
 # they map the path either, also where the check for a local link does not
 # see it: openat looks below its directory, the mapping below the current one
