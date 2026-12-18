@@ -187,15 +187,17 @@ static bool XrdIsLocalLink(const char *path)
 
 // A path which ends with "/", "/." or "/.." names a directory, which unlink(2)
 // never removes: the system refuses it, also for "link/", whose final link it
-// would otherwise follow
+// would otherwise follow. Below a virtual mount point, the path ends before
+// its first '?', as URL() passes the rest to the server as the query.
 static bool XrdNamesDir(const char *path)
 {
   if (XrdIsURL(path)) return false;
-  size_t n = strlen(path);
+  size_t n = (XrootPath.URL(path, 0, 0) ? strcspn(path, "?") : strlen(path));
   if (n && path[n-1] == '/') return true;
-  const char *base = strrchr(path, '/');
-  base = (base ? base + 1 : path);
-  return !strcmp(base, ".") || !strcmp(base, "..");
+  size_t b = n;
+  while (b && path[b-1] != '/') b--;
+  return (n - b == 1 && path[b] == '.')
+      || (n - b == 2 && path[b] == '.' && path[b+1] == '.');
 }
 
 /******************************************************************************/
