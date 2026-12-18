@@ -55,6 +55,12 @@ require_statx() {
     [[ "$(uname)" == Linux ]] || skip 'statx is only on Linux'
 }
 
+# The paths longer than 2048 bytes, which the buffers of XrdPosix do not take,
+# exceed the PATH_MAX of 1024 bytes of macOS and the BSDs
+require_long_paths() {
+    [[ "$(uname)" == Linux ]] || skip 'only Linux has paths longer than 2048 bytes'
+}
+
 @test "the preload library resolves all its symbols" {
     run env XRDPOSIX_REPORT=1 xrdposix-cat /dev/null
     refute_output --partial 'Unable to resolve'
@@ -275,6 +281,7 @@ require_statx() {
 
 # A link target which does not fit the buffers of XrdPosix is not followed
 @test "cat of a stale link with a target longer than 2048 bytes fails" {
+    require_long_paths
     ln -s "$(printf 'x%.0s' {1..3000})" link
     run ! xrdposix-cat link
     assert_output --partial 'File name too long'
@@ -297,6 +304,7 @@ make_deep_dir() {
 }
 
 @test "cat of a path longer than 2048 bytes prints the file, not another one" {
+    require_long_paths
     local dir
     dir="$(make_deep_dir)"
     run -0 xrdposix-cat "$dir/abcdef"
@@ -304,6 +312,7 @@ make_deep_dir() {
 }
 
 @test "cat of a relative path in a directory deeper than 2048 bytes prints the file" {
+    require_long_paths
     cd "$(make_deep_dir)"
     run -0 xrdposix-cat abcdef
     assert_output 'This is the file.'
@@ -351,7 +360,7 @@ make_deep_dir() {
 }
 
 @test "open of a ./ path after chdir into a directory deeper than 2048 bytes creates the local file" {
-    [[ "$(uname)" == Linux ]] || skip 'only Linux has paths longer than 2048 bytes'
+    require_long_paths
     local dir
     dir="$(make_deep_dir)/deeper"
     mkdir -p "$dir/xrootd"
