@@ -838,7 +838,6 @@ int XrdPosix_Open(const char *path, int oflag, ...)
    char unref[2049];
    va_list ap;
    int mode;
-   const char *lpath = path;
 
    // O_NOFOLLOW, and O_CREAT with O_EXCL, never follow a link in the final
    // component: the system refuses a local link there, whatever its target
@@ -848,17 +847,18 @@ int XrdPosix_Open(const char *path, int oflag, ...)
      {ssize_t res=XrdResolveLink(path, unref, sizeof(unref));
       if (res < 0) return res;
       myPath = XrootPath.URL(unref, buff, sizeof(buff));
-      lpath = unref;
      }
 
-   // Return the results of an open of a Unix file
+   // Return the results of an open of a Unix file. The system opens the path
+   // itself, not its resolution, so that it applies O_NOFOLLOW and O_EXCL to
+   // a link which appeared since the check above.
    //
    if (!myPath)
-     {if (!(oflag & O_CREAT)) return Xunix.Open64(lpath, oflag);
+     {if (!(oflag & O_CREAT)) return Xunix.Open64(path, oflag);
        va_start(ap, oflag);
        mode = va_arg(ap, int);
        va_end(ap);
-       return Xunix.Open64(lpath, oflag, (mode_t)mode);
+       return Xunix.Open64(path, oflag, (mode_t)mode);
      }
 
    // Return the results of an open of an xrootd file
