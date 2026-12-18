@@ -574,15 +574,15 @@ extern "C"
     char buff[2048];
     char unref[2049];
 
+    // Without AT_SYMLINK_NOFOLLOW, follow until path is no longer a link.
+    // With it, map the path as it is: a copy could cut it.
+    const char *upath = path;
     if (!(flags & AT_SYMLINK_NOFOLLOW)) {
-      // We need to follow until path is no longer a link
       ssize_t res = XrdResolveLink(path, unref, sizeof(unref));
       if (res < 0) return res;
-      // links are pointing to file unref now which is not a link
-    } else {
-      strncpy(unref, path, 2048);
+      upath = unref;
     }
-    if (char *myPath = XrootPath.URL(unref, buff, sizeof(buff))) {
+    if (char *myPath = XrootPath.URL(upath, buff, sizeof(buff))) {
       int ret = Xroot.Stat(myPath,  (struct stat *)buf);
       return (ret);
     } else {
@@ -1188,14 +1188,15 @@ int XrdPosix_Statx(int dirfd, const char *path, int flags,
     char buff[2048];
     char unref[2049];
 
+    // Without AT_SYMLINK_NOFOLLOW, follow until path is no longer a link.
+    // With it, map the path as it is: a copy could cut it.
+    const char *upath = path;
     if (!(flags & AT_SYMLINK_NOFOLLOW)) {
-      // We need to follow until path is no longer a link
       ssize_t res = XrdResolveLink(path, unref, sizeof(unref));
       if (res < 0) return res;
-    } else {
-      strncpy(unref, path, 2048);
+      upath = unref;
     }
-    if (char *myPath = XrootPath.URL(unref, buff, sizeof(buff))) {
+    if (char *myPath = XrootPath.URL(upath, buff, sizeof(buff))) {
       struct stat st{};
       if (int ret = XrdPosix_Stat(myPath, &st))
         return ret;

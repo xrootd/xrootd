@@ -149,6 +149,13 @@ require_statx() {
     run -0 xrdposix-statx -L local-to-remote.txt
 }
 
+# Without following links, statx maps the path as it is, which is not cut
+@test "statx of a path below a virtual mount point longer than 2048 bytes fails" {
+    require_statx
+    local long="/xrootd/$(printf 'a/%.0s' {1..1050})remote.txt"
+    XROOTD_VMP="localhost:$SERVER_PORT:/xrootd/=/" run ! xrdposix-statx "$long"
+}
+
 @test "unlink of a local file removes it" {
     run -0 xrdposix-unlink local.txt
     [ ! -e local.txt ]
