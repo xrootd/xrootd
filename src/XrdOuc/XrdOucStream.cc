@@ -451,29 +451,28 @@ int XrdOucStream::Exec(char **parm, int inrd, int efd)
 {
     int fildes[2], Child_in = -1, Child_out = -1, Child_log = -1;
 
-    // Create a pipe. Minimize file descriptor leaks.
+    // Create a pipe. Minimize file descriptor leaks. Other threads can fork
+    // between the pipe() and our fork(), thus all ends close on exec. Else
+    // the program of another thread could keep the end of the child open,
+    // and the stream would not see the end of the output before that program
+    // ends. The dup2() in the child clears the flag of the new descriptor.
     //
     if (inrd >= 0)
-       {if (pipe(fildes))
+       {if (XrdSysFD_Pipe(fildes))
            return Err(Exec, errno, "create input pipe for", parm[0]);
-           else {
-                 fcntl(fildes[0], F_SETFD, FD_CLOEXEC);
-                 Attach(fildes[0]); Child_out = fildes[1];
-                }
+           else {Attach(fildes[0]); Child_out = fildes[1];}
 
         if (inrd)
-           {if (pipe(fildes))
+           {if (XrdSysFD_Pipe(fildes))
                return Err(Exec, errno, "create output pipe for", parm[0]);
-               else {
-                     fcntl(fildes[1], F_SETFD, FD_CLOEXEC);
-                     FE = fildes[1]; Child_in  = fildes[0];
-                    }
+               else {FE = fildes[1]; Child_in  = fildes[0];}
            }
        } else {Child_out = FD; Child_in = FE;}
 
     // Handle the standard error file descriptor
     //
-    if (!efd) Child_log = (Eroute ? dup(Eroute->logger()->originalFD()) : -1);
+    if (!efd) Child_log = (Eroute ? XrdSysFD_Dup(Eroute->logger()->originalFD())
+                                  : -1);
        else if (efd  >  0) Child_log = efd;
        else if (efd == -2){Child_log = Child_out; Child_out = -1;}
        else if (efd == -3) Child_log = Child_out;
