@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 
 # The preload library of XrdPosix, which makes POSIX calls of a program work
-# with root:// URLs, through the helpers xrdposix-cat and xrdposix-statx. Each
-# test has its own server.
+# with root:// URLs, through the helpers xrdposix-cat, xrdposix-statx and
+# xrdposix-unlink. Each test has its own server.
 
 load ../setup/server.bash
 
@@ -16,6 +16,9 @@ if [[ -n "${LD_PRELOAD:-}" ]]; then
     }
     xrdposix-statx() {
         LD_PRELOAD="libXrdPosixPreload.so:$LD_PRELOAD" command xrdposix-statx "$@"
+    }
+    xrdposix-unlink() {
+        LD_PRELOAD="libXrdPosixPreload.so:$LD_PRELOAD" command xrdposix-unlink "$@"
     }
 fi
 
@@ -137,4 +140,79 @@ require_statx() {
 @test "statx -L of a link to a root URL succeeds" {
     require_statx
     run -0 xrdposix-statx -L local-to-remote.txt
+}
+
+@test "unlink of a local file removes it" {
+    run -0 xrdposix-unlink local.txt
+    [ ! -e local.txt ]
+}
+
+@test "unlink of a root URL removes the file of the server" {
+    run -0 xrdposix-unlink "$SERVER_URL//remote.txt"
+    [ ! -e "$SERVER_DATA/remote.txt" ]
+}
+
+@test "unlink of a path below a virtual mount point removes the file of the server" {
+    XROOTD_VMP="localhost:$SERVER_PORT:/xrootd/=/" run -0 xrdposix-unlink /xrootd/remote.txt
+    [ ! -e "$SERVER_DATA/remote.txt" ]
+}
+
+# unlink removes a link itself, never its target
+@test "unlink of a link to a root URL removes the link and keeps the file of the server" {
+    run -0 xrdposix-unlink local-to-remote.txt
+    [ ! -L local-to-remote.txt ]
+    [ -f "$SERVER_DATA/remote.txt" ]
+}
+
+@test "unlink of a stale link removes the link" {
+    run -0 xrdposix-unlink local-to-stale.txt
+    [ ! -L local-to-stale.txt ]
+}
+
+@test "unlink of a link to a path below a virtual mount point removes the link and keeps the file of the server" {
+    ln -s /xrootd/remote.txt link
+    XROOTD_VMP="localhost:$SERVER_PORT:/xrootd/=/" run -0 xrdposix-unlink link
+    [ ! -L link ]
+    [ -f "$SERVER_DATA/remote.txt" ]
+}
+
+@test "unlink of a link to a virtual mount point removes the link and keeps the directory of the server" {
+    mkdir "$SERVER_DATA/dir"
+    ln -s /xrootd/dir/ link
+    XROOTD_VMP="localhost:$SERVER_PORT:/xrootd/=/" run -0 xrdposix-unlink link
+    [ ! -L link ]
+    [ -d "$SERVER_DATA/dir" ]
+}
+
+@test "unlink of a local link in a local directory below a virtual mount point removes the link" {
+    mkdir vmp
+    local vmp="$(cd vmp && pwd -P)"
+    ln -s "$BATS_TEST_TMPDIR/local.txt" vmp/remote.txt
+    XROOTD_VMP="localhost:$SERVER_PORT:$vmp/=/" run -0 xrdposix-unlink "$vmp/remote.txt"
+    [ ! -L vmp/remote.txt ]
+    [ -f local.txt ]
+    [ -f "$SERVER_DATA/remote.txt" ]
+}
+
+# A path which ends with "/", "/." or "/.." names a directory, which unlink
+# never removes, also when it is a link
+@test "unlink of a link with a trailing slash, /. or /.. fails and keeps the link and its target" {
+    mkdir "$SERVER_DATA/dir"
+    ln -s /xrootd/dir link
+    ln -s /xrootd/remote.txt file-link
+    for path in link/ link/. link/.. file-link/ file-link/.; do
+        XROOTD_VMP="localhost:$SERVER_PORT:/xrootd/=/" run ! xrdposix-unlink "$path"
+    done
+    [ -L link ]
+    [ -L file-link ]
+    [ -d "$SERVER_DATA/dir" ]
+    [ -f "$SERVER_DATA/remote.txt" ]
+}
+
+@test "unlink of a directory below a virtual mount point fails and keeps it" {
+    mkdir "$SERVER_DATA/dir"
+    for path in /xrootd/dir/ /xrootd/dir/. /xrootd/dir/..; do
+        XROOTD_VMP="localhost:$SERVER_PORT:/xrootd/=/" run ! xrdposix-unlink "$path"
+    done
+    [ -d "$SERVER_DATA/dir" ]
 }
