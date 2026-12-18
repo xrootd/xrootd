@@ -341,6 +341,26 @@ make_deep_dir() {
     [ "$(cat "$SERVER_DATA/new.txt")" = 'Hello, world.' ]
 }
 
+# The calls which do not follow the final component do not follow it when
+# they map the path either, also where the check for a local link does not
+# see it: openat looks below its directory, the mapping below the current one
+@test "openat with O_EXCL below a directory does not follow a link of the current directory to the server" {
+    mkdir out
+    ln -s /xrootd/new.txt new.txt
+    XROOTD_VMP="localhost:$SERVER_PORT:/xrootd/=/" run -0 xrdposix-open -x -d out new.txt
+    [ "$(cat out/new.txt)" = 'Hello, world.' ]
+    [ ! -e "$SERVER_DATA/new.txt" ]
+}
+
+# A name which does not exist locally is mapped as it is written, as for open
+@test "unlink of a bare name in a local directory below a virtual mount point keeps the file of the server" {
+    mkdir vmp
+    local vmp="$(cd vmp && pwd -P)"
+    cd vmp
+    XROOTD_VMP="localhost:$SERVER_PORT:$vmp/=/" run ! xrdposix-unlink remote.txt
+    [ -f "$SERVER_DATA/remote.txt" ]
+}
+
 # mkdir does not follow a link in the final component, whatever its target
 @test "mkdir of a stale link to a path below a virtual mount point fails and creates no directory of the server" {
     ln -s /xrootd/newdir link

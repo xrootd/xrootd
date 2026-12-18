@@ -14,11 +14,12 @@
 #include <unistd.h>
 
 /* Open path for writing, with O_CREAT and O_TRUNC, and write a line to it.
- * -x adds O_EXCL, -n adds O_NOFOLLOW, and -a calls openat() with AT_FDCWD
- * instead of open(). */
+ * -x adds O_EXCL, -n adds O_NOFOLLOW, -a calls openat() with AT_FDCWD
+ * instead of open(), and -d dir calls openat() below the directory dir. */
 int main(int argc, char *argv[])
 {
   int flags = O_WRONLY | O_CREAT | O_TRUNC;
+  int dirfd = AT_FDCWD;
   bool at = false;
   int i = 1;
 
@@ -26,16 +27,24 @@ int main(int argc, char *argv[])
     if (!strcmp(argv[i], "-x")) flags |= O_EXCL;
     else if (!strcmp(argv[i], "-n")) flags |= O_NOFOLLOW;
     else if (!strcmp(argv[i], "-a")) at = true;
+    else if (!strcmp(argv[i], "-d") && i < argc - 2) {
+      at = true;
+      ++i;
+      if ((dirfd = open(argv[i], O_RDONLY | O_DIRECTORY)) == -1) {
+        fprintf(stderr, "%s: %s: %s\n", argv[0], argv[i], strerror(errno));
+        exit(EXIT_FAILURE);
+      }
+    }
     else break;
   }
 
   if (i != argc - 1) {
-    fprintf(stderr, "usage: %s [-x] [-n] [-a] path\n", argv[0]);
+    fprintf(stderr, "usage: %s [-x] [-n] [-a | -d dir] path\n", argv[0]);
     exit(EXIT_FAILURE);
   }
 
   const char *path = argv[i];
-  int fd = at ? openat(AT_FDCWD, path, flags, 0644) : open(path, flags, 0644);
+  int fd = at ? openat(dirfd, path, flags, 0644) : open(path, flags, 0644);
   if (fd == -1) {
     fprintf(stderr, "%s: %s: %s\n", argv[0], path, strerror(errno));
     exit(EXIT_FAILURE);
