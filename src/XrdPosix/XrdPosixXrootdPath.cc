@@ -314,16 +314,17 @@ char *XrdPosixXrootPath::URL(const char *path, char *buff, int blen)
    if (!xpnow) return 0;
    if (!buff) return (char *)1;
 
-// Verify that we won't overflow the buffer
+// Verify that we won't overflow the buffer. The url has the protocol, the
+// server, a slash, the path with a slash in front of it, and the NUL.
 //
+   if (!XrdPosixGlobals::protoTab[0].name) return 0;
    if (!pathlen) pathlen = strlen(path);
-   plen = pathlen + xpnow->servln + 2;
+   plen = XrdPosixGlobals::protoTab[0].nlen + xpnow->servln + pathlen + 3;
    if (xpnow->nath) plen =  plen - xpnow->plen + xpnow->nlen;
-   if (plen >= blen) return 0;
+   if (plen > blen) return 0;
 
 // Build the url
 //
-   if (!XrdPosixGlobals::protoTab[0].name) return 0;
    strcpy(buff, XrdPosixGlobals::protoTab[0].name);
    strcat(buff, xpnow->server);
    strcat(buff, "/");
