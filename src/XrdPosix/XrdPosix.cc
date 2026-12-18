@@ -221,9 +221,11 @@ static bool XrdOpenNeedsMode(int oflag)
 // XrdResolveLink for these calls, which never follows the final component:
 // a link there, also one which appeared after the check of XrdIsLocalLink,
 // is never followed to a remote target. A final component which exists is
-// appended to the resolution of its parent, and the path of one which does
-// not is taken as it is written, as XrdResolveLink does for it. A final "",
-// "." or "..", which is no link, is resolved by XrdResolveLink.
+// appended to the resolution of its parent. The path is taken as it is
+// written, as XrdResolveLink does then, when the final component does not
+// exist, or when realpath() fails for the parent, as for "." when getcwd()
+// fails. A final "", "." or "..", which is no link, is resolved by
+// XrdResolveLink.
 static ssize_t XrdResolveParent(const char *path, char *resolved, size_t rsize)
 {
   if (!path || !*path || XrdIsURL(path))
@@ -234,23 +236,25 @@ static ssize_t XrdResolveParent(const char *path, char *resolved, size_t rsize)
     return XrdResolveLink(path, resolved, rsize);
 
   char c;
-  if (readlink(path, &c, 1) < 0 && errno != EINVAL) {
+  char *rdir = nullptr;
+  if (readlink(path, &c, 1) >= 0 || errno == EINVAL) {
+    char dir[2049];
+    size_t dlen = (!slash ? 0 : slash == path ? 1 : (size_t)(slash - path));
+    if (dlen >= sizeof(dir)) return XrdResolveLocal(resolved, rsize);
+    if (dlen) memcpy(dir, path, dlen);
+       else dir[dlen++] = '.';
+    dir[dlen] = 0;
+    rdir = realpath(dir, nullptr);
+  } else {
     if (errno == ENAMETOOLONG) return XrdResolveLocal(resolved, rsize);
     if (errno != ENOENT) return -1;
+  }
+
+  if (!rdir) {
     if (strlcpy(resolved, path, rsize) >= rsize)
       return XrdResolveLocal(resolved, rsize);
     return strlen(resolved);
   }
-
-  char dir[2049];
-  size_t dlen = (!slash ? 0 : slash == path ? 1 : (size_t)(slash - path));
-  if (dlen >= sizeof(dir)) return XrdResolveLocal(resolved, rsize);
-  if (dlen) memcpy(dir, path, dlen);
-     else dir[dlen++] = '.';
-  dir[dlen] = 0;
-  char *rdir = realpath(dir, nullptr);
-  if (!rdir)
-    return (errno == ENAMETOOLONG ? XrdResolveLocal(resolved, rsize) : -1);
   int n = snprintf(resolved, rsize, "%s%s%s", rdir,
                    (strcmp(rdir, "/") ? "/" : ""), base);
   free(rdir);
