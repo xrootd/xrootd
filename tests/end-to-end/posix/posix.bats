@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 
 # The preload library of XrdPosix, which makes POSIX calls of a program work
-# with root:// URLs, through the helpers xrdposix-cat, xrdposix-statx,
-# xrdposix-unlink and xrdposix-writev. Each test has its own server.
+# with root:// URLs, through the helpers xrdposix-cat, xrdposix-open,
+# xrdposix-statx, xrdposix-unlink and xrdposix-writev. Each test has its own
+# server.
 
 load ../setup/server.bash
 
@@ -13,6 +14,9 @@ load ../setup/server.bash
 if [[ -n "${LD_PRELOAD:-}" ]]; then
     xrdposix-cat() {
         LD_PRELOAD="libXrdPosixPreload.so:$LD_PRELOAD" command xrdposix-cat "$@"
+    }
+    xrdposix-open() {
+        LD_PRELOAD="libXrdPosixPreload.so:$LD_PRELOAD" command xrdposix-open "$@"
     }
     xrdposix-statx() {
         LD_PRELOAD="libXrdPosixPreload.so:$LD_PRELOAD" command xrdposix-statx "$@"
@@ -257,6 +261,38 @@ require_statx() {
 @test "cat of an empty path fails" {
     XROOTD_VMP="localhost:$SERVER_PORT:/xrootd/=/" run ! xrdposix-cat ""
     assert_output --partial 'No such file or directory'
+}
+
+# open with O_NOFOLLOW, or with O_CREAT and O_EXCL, does not follow a link in
+# the final component, whatever its target; -a calls openat instead of open
+@test "open with O_EXCL of a stale link to a path below a virtual mount point fails and creates no file of the server" {
+    ln -s /xrootd/new.txt link
+    for opt in "" -a; do
+        XROOTD_VMP="localhost:$SERVER_PORT:/xrootd/=/" run ! xrdposix-open -x $opt link
+        assert_output --partial 'File exists'
+    done
+    [ ! -e "$SERVER_DATA/new.txt" ]
+}
+
+@test "open with O_EXCL of a stale local link fails and creates no target" {
+    ln -s "$BATS_TEST_TMPDIR/target.txt" link
+    for opt in "" -a; do
+        run ! xrdposix-open -x $opt link
+        assert_output --partial 'File exists'
+    done
+    [ ! -e target.txt ]
+}
+
+@test "open with O_NOFOLLOW of a link to a root URL fails and keeps the file of the server" {
+    for opt in "" -a; do
+        run ! xrdposix-open -n $opt local-to-remote.txt
+    done
+    [ "$(cat "$SERVER_DATA/remote.txt")" = 'This is a remote text file.' ]
+}
+
+@test "open with O_EXCL of a new path below a virtual mount point creates the file of the server" {
+    XROOTD_VMP="localhost:$SERVER_PORT:/xrootd/=/" run -0 xrdposix-open -x /xrootd/new.txt
+    [ "$(cat "$SERVER_DATA/new.txt")" = 'Hello, world.' ]
 }
 
 @test "writev to a root URL writes all segments, also empty ones" {

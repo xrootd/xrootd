@@ -179,10 +179,17 @@ static bool XrdIsURL(const char *path)
 }
 
 // The final component is a local link: readlink(2) does not follow it
-static bool XrdIsLocalLink(const char *path)
+static bool XrdIsLocalLink(const char *path, int dirfd = AT_FDCWD)
 {
   char c;
-  return !XrdIsURL(path) && readlink(path, &c, 1) >= 0;
+  return !XrdIsURL(path) && readlinkat(dirfd, path, &c, 1) >= 0;
+}
+
+// open(2) with O_NOFOLLOW, or with O_CREAT and O_EXCL, does not follow a link
+// in the final component either: the system refuses it
+static bool XrdOpenNoFollow(int oflag)
+{
+  return (oflag & O_NOFOLLOW) || (oflag & (O_CREAT|O_EXCL)) == (O_CREAT|O_EXCL);
 }
 
 // A path which ends with "/", "/." or "/.." names a directory, which unlink(2)
@@ -810,16 +817,27 @@ int XrdPosix_Open(const char *path, int oflag, ...)
    char unref[2049];
    va_list ap;
    int mode;
-   ssize_t res=XrdResolveLink(path, unref, sizeof(unref));
-   if (res < 0) return res;
+   const char *lpath = path;
+
+   // O_NOFOLLOW, and O_CREAT with O_EXCL, never follow a link in the final
+   // component: the system refuses a local link there, whatever its target
+   //
+   myPath = 0;
+   if (!(path && XrdOpenNoFollow(oflag) && XrdIsLocalLink(path)))
+     {ssize_t res=XrdResolveLink(path, unref, sizeof(unref));
+      if (res < 0) return res;
+      myPath = XrootPath.URL(unref, buff, sizeof(buff));
+      lpath = unref;
+     }
+
    // Return the results of an open of a Unix file
    //
-   if (!(myPath = XrootPath.URL(unref, buff, sizeof(buff))))
-     {if (!(oflag & O_CREAT)) return Xunix.Open64(unref, oflag);
+   if (!myPath)
+     {if (!(oflag & O_CREAT)) return Xunix.Open64(lpath, oflag);
        va_start(ap, oflag);
        mode = va_arg(ap, int);
        va_end(ap);
-       return Xunix.Open64(unref, oflag, (mode_t)mode);
+       return Xunix.Open64(lpath, oflag, (mode_t)mode);
      }
 
    // Return the results of an open of an xrootd file
@@ -844,10 +862,18 @@ int XrdPosix_Openat(int dirfd, const char *path, int flag, ...)
   char unref[2049];
   va_list ap;
   int mode;
-  ssize_t res=XrdResolveLink(path, unref, sizeof(unref));
-  if (res < 0) return res;
 
-  if (!(myPath = XrootPath.URL(unref, buff, sizeof(buff)))){
+  // O_NOFOLLOW, and O_CREAT with O_EXCL, never follow a link in the final
+  // component: the system refuses a local link there, whatever its target
+  //
+  myPath = 0;
+  if (!(path && XrdOpenNoFollow(flag) && XrdIsLocalLink(path, dirfd))) {
+    ssize_t res=XrdResolveLink(path, unref, sizeof(unref));
+    if (res < 0) return res;
+    myPath = XrootPath.URL(unref, buff, sizeof(buff));
+  }
+
+  if (!myPath){
     mode_t mode = 0;
     if (flag & (O_CREAT)) {
       va_start(ap, flag);

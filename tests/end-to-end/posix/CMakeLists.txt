@@ -1,6 +1,9 @@
 add_executable(xrdposix-cat cat.cc)
 target_link_libraries(xrdposix-cat XrdPosixPreload)
 
+add_executable(xrdposix-open open.cc)
+target_link_libraries(xrdposix-open XrdPosixPreload)
+
 add_executable(xrdposix-unlink unlink.cc)
 target_link_libraries(xrdposix-unlink XrdPosixPreload)
 
