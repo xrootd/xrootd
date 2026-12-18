@@ -220,6 +220,18 @@ require_statx() {
     [ -d "$SERVER_DATA/dir" ]
 }
 
+# An empty path names no file, also when virtual mount points are set
+@test "unlink of an empty path fails and keeps the files of the server" {
+    XROOTD_VMP="localhost:$SERVER_PORT:/xrootd/=/" run ! xrdposix-unlink ""
+    assert_output --partial 'No such file or directory'
+    [ -f "$SERVER_DATA/remote.txt" ]
+}
+
+@test "cat of an empty path fails" {
+    XROOTD_VMP="localhost:$SERVER_PORT:/xrootd/=/" run ! xrdposix-cat ""
+    assert_output --partial 'No such file or directory'
+}
+
 @test "writev to a root URL writes all segments, also empty ones" {
     run -0 xrdposix-writev "$SERVER_URL//new.txt"
     assert_output 14
