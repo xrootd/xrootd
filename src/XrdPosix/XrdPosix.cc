@@ -638,14 +638,16 @@ extern "C"
     char unref[2049];
 
     // Without AT_SYMLINK_NOFOLLOW, follow until path is no longer a link.
-    // With it, map the path as it is: a copy could cut it.
+    // With it, map the path as it is: a copy could cut it. A local link is
+    // then the link itself, as for unlink: the system reports it.
     const char *upath = path;
+    bool local = false;
     if (!(flags & AT_SYMLINK_NOFOLLOW)) {
       ssize_t res = XrdResolveLink(path, unref, sizeof(unref));
       if (res < 0) return res;
       upath = unref;
-    }
-    if (char *myPath = XrootPath.URL(upath, buff, sizeof(buff))) {
+    } else local = XrdIsLocalLink(path, dirfd);
+    if (char *myPath = (local ? 0 : XrootPath.URL(upath, buff, sizeof(buff)))) {
       int ret = Xroot.Stat(myPath,  (struct stat *)buf);
       return (ret);
     } else {
@@ -834,9 +836,10 @@ int XrdPosix_Lstat(const char *path, struct stat *buf)
 //
   if (!path) {errno = EFAULT; return -1;}
 
+// A local link is the link itself, as for unlink: the system reports it.
 // Return the results of an open of a Unix file
 //
-  myPath = XrootPath.URL(path, buff, sizeof(buff));
+  myPath = (XrdIsLocalLink(path) ? 0 : XrootPath.URL(path, buff, sizeof(buff)));
   if (myPath){
     return Xroot.Stat(myPath, buf);
   } else {
@@ -1261,14 +1264,16 @@ int XrdPosix_Statx(int dirfd, const char *path, int flags,
     char unref[2049];
 
     // Without AT_SYMLINK_NOFOLLOW, follow until path is no longer a link.
-    // With it, map the path as it is: a copy could cut it.
+    // With it, map the path as it is: a copy could cut it. A local link is
+    // then the link itself, as for unlink: the system reports it.
     const char *upath = path;
+    bool local = false;
     if (!(flags & AT_SYMLINK_NOFOLLOW)) {
       ssize_t res = XrdResolveLink(path, unref, sizeof(unref));
       if (res < 0) return res;
       upath = unref;
-    }
-    if (char *myPath = XrootPath.URL(upath, buff, sizeof(buff))) {
+    } else local = XrdIsLocalLink(path, dirfd);
+    if (char *myPath = (local ? 0 : XrootPath.URL(upath, buff, sizeof(buff)))) {
       struct stat st{};
       if (int ret = XrdPosix_Stat(myPath, &st))
         return ret;
