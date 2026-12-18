@@ -28,6 +28,7 @@
 /* specific prior written permission of the institution or contributor.       */
 /******************************************************************************/
 
+#include <cerrno>
 #include <csignal>
 #include <cstdio>
 #include <strings.h>
@@ -128,7 +129,21 @@ void XrdOfsTPCProg::Cancel()
 // makes sure that the process ID is still the one of the program.
 //
    XrdSysMutexHelper runMon(&runMutex);
+   canceled = true;
    JobStream.Kill(SIGKILL);
+}
+
+/******************************************************************************/
+/*                           C l e a r C a n c e l                            */
+/******************************************************************************/
+
+void XrdOfsTPCProg::ClearCancel()
+{
+// The job calls this when it ends, with its mutex held. Thus no cancel of the
+// job can come later, and no cancel of the next job can come before.
+//
+   XrdSysMutexHelper runMon(&runMutex);
+   canceled = false;
 }
 
 /******************************************************************************/
@@ -381,13 +396,16 @@ int XrdOfsTPCProg::Xeq(bool &isIPv4)
    if (Cfg.allowLocal) eVec[i++] = "XRD_RESTRICTEDALLOWLOCAL=1";
    eVec[i] = 0;
 
-// Start the job.
+// Start the job, unless the client went away before. Then Cancel() found no
+// program to kill.
 //
    runMutex.Lock();
-   rc = Prog.Run(&JobStream, Args, aNum, envArg);
+   const bool wasCanceled = canceled;
+   rc = (wasCanceled ? ECANCELED : Prog.Run(&JobStream, Args, aNum, envArg));
    runMutex.UnLock();
    if (rc)
-      {strcpy(eRec, "Copy failed; unable to start job.");
+      {strcpy(eRec, (wasCanceled ? "Copy canceled before it started."
+                                 : "Copy failed; unable to start job."));
        OfsEroute.Emsg("TPC", Job->Info.Org, Job->Info.Lfn, eRec);
        return rc;
       }

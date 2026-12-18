@@ -110,6 +110,7 @@ XrdOfsTPCJob *XrdOfsTPCJob::Done(XrdOfsTPCProg *pgmP, const char *eTxt, int rc)
 // Indicate job status
 //
    eCode = rc; Status = isDone;
+   pgmP->ClearCancel();
    if (Info.Key) free(Info.Key);
    Info.Key = (rc ? strdup(eTxt) : 0);
 
