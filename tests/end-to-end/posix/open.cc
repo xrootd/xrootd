@@ -5,10 +5,6 @@
 #undef _FORTIFY_SOURCE
 #endif
 
-/* With 64-bit offsets, glibc calls openat64(), which the preload library does
- * not interpose: call open() and openat() as a program without them does */
-#undef _FILE_OFFSET_BITS
-
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
