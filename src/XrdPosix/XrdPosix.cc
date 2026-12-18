@@ -1282,10 +1282,15 @@ int XrdPosix_Unlink(const char *path)
    char unref[2049];
 
 // Unlink removes a link itself, never its target: the system removes a local
-// link, and refuses a path which names a directory
+// link, and refuses a path which names a directory. Below a virtual mount
+// point, such a path names a directory only up to its query, while for the
+// system the query is part of the name: it is refused here.
 //
-   if (path && (XrdIsLocalLink(path) || XrdNamesDir(path)))
+   if (path && XrdIsLocalLink(path)) return Xunix.Unlink(path);
+   if (path && XrdNamesDir(path)) {
+      if (XrootPath.URL(path, 0, 0)) {errno = EISDIR; return -1;}
       return Xunix.Unlink(path);
+   }
 
    ssize_t res=XrdResolveLink(path, unref, sizeof(unref));
    if (res < 0) return res;

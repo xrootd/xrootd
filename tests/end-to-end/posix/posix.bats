@@ -235,6 +235,18 @@ require_statx() {
     [ -d "$SERVER_DATA/dir" ]
 }
 
+# The path names a directory up to its query, thus unlink refuses it, also
+# where the whole path names a local file
+@test "unlink of a directory below a virtual mount point with a query keeps a local file of that name" {
+    mkdir -p vmp/dir "$SERVER_DATA/dir"
+    local vmp="$(cd vmp && pwd -P)"
+    echo 'This is a local text file.' > 'vmp/dir/?x'
+    XROOTD_VMP="localhost:$SERVER_PORT:$vmp/=/" run ! xrdposix-unlink "$vmp/dir/?x"
+    assert_output --partial 'Is a directory'
+    [ -f 'vmp/dir/?x' ]
+    [ -d "$SERVER_DATA/dir" ]
+}
+
 # An empty path names no file, also when virtual mount points are set
 @test "unlink of an empty path fails and keeps the files of the server" {
     XROOTD_VMP="localhost:$SERVER_PORT:/xrootd/=/" run ! xrdposix-unlink ""
