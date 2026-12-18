@@ -220,6 +220,21 @@ require_statx() {
     [ -d "$SERVER_DATA/dir" ]
 }
 
+# Below a virtual mount point, the query of a path, from its first '?', is
+# no part of its name
+@test "unlink of a path below a virtual mount point with a slash at the end of its query removes the file of the server" {
+    XROOTD_VMP="localhost:$SERVER_PORT:/xrootd/=/" run -0 xrdposix-unlink "/xrootd/remote.txt?foo=/bar/"
+    [ ! -e "$SERVER_DATA/remote.txt" ]
+}
+
+@test "unlink of a directory below a virtual mount point with a query fails and keeps it" {
+    mkdir "$SERVER_DATA/dir"
+    for path in "/xrootd/dir/?foo=bar" "/xrootd/dir/.?foo=bar" "/xrootd/dir/..?foo=bar"; do
+        XROOTD_VMP="localhost:$SERVER_PORT:/xrootd/=/" run ! xrdposix-unlink "$path"
+    done
+    [ -d "$SERVER_DATA/dir" ]
+}
+
 # An empty path names no file, also when virtual mount points are set
 @test "unlink of an empty path fails and keeps the files of the server" {
     XROOTD_VMP="localhost:$SERVER_PORT:/xrootd/=/" run ! xrdposix-unlink ""
