@@ -277,6 +277,23 @@ require_statx() {
     assert_output --partial 'File name too long'
 }
 
+# A path which does not fit the buffers of XrdPosix fails: cut at 2048 bytes,
+# "$dir/abcdef" would name the file "$dir/ab"
+@test "cat of a path longer than 2048 bytes fails instead of printing another file" {
+    local dir
+    dir="$(pwd -P)"
+    while (( ${#dir} + 201 <= 2043 )); do
+        dir="$dir/$(printf 'd%.0s' {1..200})"
+    done
+    dir="$dir/$(printf 'e%.0s' $(seq $(( 2044 - ${#dir} ))))"
+    [ "${#dir}" -eq 2045 ]
+    mkdir -p "$dir"
+    echo 'This is another file.' > "$dir/ab"
+    echo 'This is the file.' > "$dir/abcdef"
+    run ! xrdposix-cat "$dir/abcdef"
+    assert_output --partial 'File name too long'
+}
+
 # open with O_NOFOLLOW, or with O_CREAT and O_EXCL, does not follow a link in
 # the final component, whatever its target; -a calls openat instead of open
 @test "open with O_EXCL of a stale link to a path below a virtual mount point fails and creates no file of the server" {
