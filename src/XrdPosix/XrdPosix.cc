@@ -158,6 +158,40 @@ static ssize_t XrdResolveLink(const char *path, char *resolved, size_t rsize)
 }
 
 /******************************************************************************/
+/*                          X r d N o F o l l o w                             */
+/******************************************************************************/
+// unlink(2) and lgetxattr(2) act on the final component of a path itself,
+// while XrdResolveLink follows a link there. These checks keep such a path
+// local, so that the system acts on it, whatever the target of the link is,
+// e.g. a root:// URL or a path below a virtual mount point.
+
+// A root:// URL names a remote file as it is written
+static bool XrdIsURL(const char *path)
+{
+  return *path && XrootPath.URL(path, 0, 0) == path;
+}
+
+// The final component is a local link: readlink(2) does not follow it
+static bool XrdIsLocalLink(const char *path)
+{
+  char c;
+  return !XrdIsURL(path) && readlink(path, &c, 1) >= 0;
+}
+
+// A path which ends with "/", "/." or "/.." names a directory, which unlink(2)
+// never removes: the system refuses it, also for "link/", whose final link it
+// would otherwise follow
+static bool XrdNamesDir(const char *path)
+{
+  if (XrdIsURL(path)) return false;
+  size_t n = strlen(path);
+  if (n && path[n-1] == '/') return true;
+  const char *base = strrchr(path, '/');
+  base = (base ? base + 1 : path);
+  return !strcmp(base, ".") || !strcmp(base, "..");
+}
+
+/******************************************************************************/
 /*                       X r d P o s i x _ A c c e s s                        */
 /******************************************************************************/
 extern "C"
@@ -670,6 +704,10 @@ extern "C"
 ssize_t XrdPosix_Lgetxattr (const char *path, const char *name, void *value, size_t size)
 {
   char unref[2049];
+
+  // The attributes of a local link are those of the link itself
+  if (path && XrdIsLocalLink(path))
+    return Xunix.Lgetxattr(path, name, value, size);
 
   ssize_t res=XrdResolveLink(path, unref, sizeof(unref));
   if (res < 0) return res;
@@ -1233,6 +1271,12 @@ int XrdPosix_Unlink(const char *path)
 {
    char *myPath, buff[2048];
    char unref[2049];
+
+// Unlink removes a link itself, never its target: the system removes a local
+// link, and refuses a path which names a directory
+//
+   if (path && (XrdIsLocalLink(path) || XrdNamesDir(path)))
+      return Xunix.Unlink(path);
 
    ssize_t res=XrdResolveLink(path, unref, sizeof(unref));
    if (res < 0) return res;
