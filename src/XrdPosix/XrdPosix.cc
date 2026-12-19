@@ -200,6 +200,27 @@ static ssize_t XrdResolveLink(const char *path, char *resolved, size_t rsize)
 }
 
 /******************************************************************************/
+/*                         X r d L o c a l S t a t                            */
+/******************************************************************************/
+// stat(2) or lstat(2) of a local path through the C library, as the preload
+// library calls it for its other local paths. A raw system call, as SYS_lstat,
+// fills the struct stat of the kernel, which differs from the one of the C
+// library on 32-bit Linux and on macOS, and aarch64 has no SYS_lstat. On Linux,
+// XrdPosix is built with 64-bit offsets: its struct stat is struct stat64.
+static int XrdLocalStat(const char *path, struct stat *buf, bool follow)
+{
+#if defined(__linux__) && defined(_STAT_VER)
+  return (follow ? Xunix.Stat64(_STAT_VER, path, (struct stat64 *)buf)
+                 : Xunix.Lstat64(_STAT_VER, path, (struct stat64 *)buf));
+#elif defined(__linux__)
+  return (follow ? Xunix.Stat64(path, (struct stat64 *)buf)
+                 : Xunix.Lstat64(path, (struct stat64 *)buf));
+#else
+  return (follow ? Xunix.Stat(path, buf) : Xunix.Lstat(path, buf));
+#endif
+}
+
+/******************************************************************************/
 /*                          X r d N o F o l l o w                             */
 /******************************************************************************/
 // unlink(2) and lgetxattr(2) act on the final component of a path itself,
@@ -664,7 +685,10 @@ extern "C"
       int ret = Xroot.Stat(myPath,  (struct stat *)buf);
       return (ret);
     } else {
-      // not a root file
+      // not a root file: through the C library where it can, see XrdLocalStat
+      if ((dirfd == AT_FDCWD || *path == '/')
+      &&  !(flags & ~AT_SYMLINK_NOFOLLOW))
+        return XrdLocalStat(path, buf, !(flags & AT_SYMLINK_NOFOLLOW));
 #ifdef SYS_newfstatat
       return syscall(SYS_newfstatat, dirfd, path, buf, flags);
 #else
@@ -856,12 +880,7 @@ int XrdPosix_Lstat(const char *path, struct stat *buf)
   if (myPath){
     return Xroot.Stat(myPath, buf);
   } else {
-#ifdef SYS_lstat
-    return syscall(SYS_lstat, path, buf);
-#else
-    errno = ENOSYS;
-    return -1;
-#endif
+    return XrdLocalStat(path, buf, false);
   }
 }
 }
@@ -1259,12 +1278,7 @@ int XrdPosix_Stat(const char *path, struct stat *buf)
      return (ret);
    } else {
      // not a root file
-#ifdef SYS_stat
-     return syscall(SYS_stat, path, buf);
-#else
-     errno = ENOSYS;
-     return -1;
-#endif
+     return XrdLocalStat(path, buf, true);
    }
 }
 }
