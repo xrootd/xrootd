@@ -26,15 +26,24 @@ os.environ.setdefault('XRDNET_IDENTITY', '127.0.0.1')
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from env import SERVER_PORT, SERVER_URL, release_reserved_port
+from env import SERVER_PORT, SERVER_URL, release_reserved_port  # noqa: E402
+
+collect_ignore = []
+if sys.version_info < (3, 11):
+    collect_ignore = ['test_aio.py', 'test_aio_helpers.py',
+                      'test_asyncstream.py', 'test_fsspec.py',
+                      'test_fsspec_contracts.py']
 
 CONFIG = Path(__file__).resolve().parent / 'xrootd.cfg'
 
 # The remaining test modules do not talk to a server, so there is no point in
 # starting one for them.
 
-NEEDS_SERVER = {'test_copy.py', 'test_exit.py', 'test_file.py',
-                'test_filesystem.py', 'test_glob.py', 'test_threads.py'}
+NEEDS_SERVER = {'test_aio.py', 'test_aio_helpers.py', 'test_asyncstream.py',
+                'test_copy.py', 'test_exit.py', 'test_file.py',
+                'test_filesystem.py', 'test_filesystem_helpers.py',
+                'test_fsspec.py', 'test_fsspec_contracts.py',
+                'test_glob.py', 'test_stream.py', 'test_threads.py'}
 
 TIMEOUT = 30
 
@@ -61,7 +70,8 @@ pid, basedir, command = int(sys.argv[1]), sys.argv[2], sys.argv[3:]
 def is_server():
     try:
         with open('/proc/%d/cmdline' % pid, 'rb') as f:
-            return f.read().split(b'\\0')[:-1] == [os.fsencode(a) for a in command]
+            args = f.read().split(b'\\0')[:-1]
+            return args == [os.fsencode(a) for a in command]
     except OSError:
         if os.path.isdir('/proc/self'):
             return False
@@ -94,7 +104,8 @@ shutil.rmtree(basedir, ignore_errors=True)
 def xrootd_server(request):
     """Run an XRootD server for the duration of the test session."""
 
-    collected = {os.path.basename(str(getattr(item, 'path', None) or item.fspath))
+    collected = {os.path.basename(str(getattr(item, 'path', None) or
+                                      item.fspath))
                  for item in request.session.items}
 
     if not collected & NEEDS_SERVER:
@@ -214,8 +225,9 @@ def wait_until_ready(server, xrdfs, logfile):
     # instead of failing, which would make every startup take seconds. Short
     # timeouts are safe precisely because each attempt is a fresh process.
 
-    environ = dict(os.environ, XRD_CONNECTIONWINDOW='3', XRD_CONNECTIONRETRY='2',
-                   XRD_REQUESTTIMEOUT='5', XRD_TIMEOUTRESOLUTION='1')
+    environ = dict(os.environ, XRD_CONNECTIONWINDOW='3',
+                   XRD_CONNECTIONRETRY='2', XRD_REQUESTTIMEOUT='5',
+                   XRD_TIMEOUTRESOLUTION='1')
 
     # Give the server a moment to bind its port, so that the first query
     # usually succeeds at once instead of waiting out a connection window.
