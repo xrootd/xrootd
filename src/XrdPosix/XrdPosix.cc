@@ -263,8 +263,11 @@ static bool XrdOpenNeedsMode(int oflag)
 
 // XrdResolveLink for these calls, which never follows the final component:
 // a link there, also one which appeared after the check of XrdIsLocalLink,
-// is never followed to a remote target. A final component which exists is
-// appended to the resolution of its parent. The path is taken as it is
+// is never followed to a remote target. A final component which is a local
+// link is local, the link itself, as XrdIsLocalLink says: this check decides,
+// so that the caller hands also such a late link to the system. A final
+// component which exists otherwise is appended to the resolution of its
+// parent. The path is taken as it is
 // written, as XrdResolveLink does then, when the final component does not
 // exist, or when realpath() fails for the parent, as for "." when getcwd()
 // fails. A final "", "." or "..", which is no link, is resolved by
@@ -280,7 +283,8 @@ static ssize_t XrdResolveParent(const char *path, char *resolved, size_t rsize)
 
   char c;
   char *rdir = nullptr;
-  if (readlink(path, &c, 1) >= 0 || errno == EINVAL) {
+  if (readlink(path, &c, 1) >= 0) return XrdResolveLocal(resolved, rsize);
+  if (errno == EINVAL) {
     char dir[2049];
     size_t dlen = (!slash ? 0 : slash == path ? 1 : (size_t)(slash - path));
     if (dlen >= sizeof(dir)) return XrdResolveLocal(resolved, rsize);
