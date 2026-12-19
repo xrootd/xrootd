@@ -31,6 +31,7 @@
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <strings.h>
 #include <sys/param.h>
 
@@ -207,10 +208,12 @@ const char *XrdPosixXrootPath::P2L(const char  *who,
       }
 
 // Allocate sufficient space for the pfn with possible extensions (e.g. "?src="
-// and the whole url prefix and possible cgi).
+// and the whole url prefix and possible cgi). It is on the heap, as a url may
+// be longer than the stack takes.
 //
    n = (XrdPosixGlobals::p2lSGI ? cgiLen : 0);
-   char *pfnBP = (char *)alloca(pfnLen + 5 + pfxLen + n + 1);
+   std::string pfnBuff(pfnLen + 5 + pfxLen + n + 1, '\0');
+   char *pfnBP = &pfnBuff[0];
 
 // Copy out the pfn. We know it will definitely fit.
 //
