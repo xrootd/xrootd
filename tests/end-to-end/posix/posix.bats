@@ -92,6 +92,17 @@ require_long_paths() {
     run ! xrdposix-cat "$SERVER_URL//does/not/exist.txt"
 }
 
+# A root:// URL is mapped as it is, at any length, as one with a long token
+@test "cat of a root URL with a query of 3000 bytes prints the file" {
+    run -0 xrdposix-cat "$SERVER_URL//remote.txt?foo=$(printf 'a%.0s' {1..3000})"
+    assert_output 'This is a remote text file.'
+}
+
+@test "unlink of a root URL with a query of 3000 bytes removes the file of the server" {
+    run -0 xrdposix-unlink "$SERVER_URL//remote.txt?foo=$(printf 'a%.0s' {1..3000})"
+    [ ! -e "$SERVER_DATA/remote.txt" ]
+}
+
 @test "cat of a link to a root URL prints the file" {
     run -0 xrdposix-cat local-to-remote.txt
     assert_output 'This is a remote text file.'
