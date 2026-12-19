@@ -69,6 +69,11 @@ int main(int argc, char *argv[])
   const char *path = argv[i];
   int fd = at ? openat(dirfd, path, flags, mode) : open(path, flags, mode);
   if (fd == -1) {
+    if (tmpfile && errno == EOPNOTSUPP) {
+      fprintf(stderr, "%s: %s: O_TMPFILE is not supported here\n",
+              argv[0], path);
+      exit(3);
+    }
     fprintf(stderr, "%s: %s: %s\n", argv[0], path, strerror(errno));
     exit(EXIT_FAILURE);
   }

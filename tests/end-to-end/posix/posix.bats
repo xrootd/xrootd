@@ -421,7 +421,9 @@ make_deep_dir() {
     umask 022
     mkdir dir
     for opt in "" -a; do
-        run -0 xrdposix-open -t $opt dir
+        run xrdposix-open -t $opt dir
+        if (( status == 3 )); then skip 'the file system has no O_TMPFILE'; fi
+        assert_success
         assert_output 640
     done
 }
