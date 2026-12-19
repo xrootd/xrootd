@@ -317,7 +317,8 @@ require_long_paths() {
 # A link target which does not fit the buffers of XrdPosix is not followed
 @test "cat of a stale link with a target longer than 2048 bytes fails" {
     require_long_paths
-    ln -s "$(printf 'x%.0s' {1..3000})" link
+    ln -s "$(printf 'x%.0s' {1..3000})" link ||
+        skip 'the file system takes no link target of 3000 bytes'
     run ! xrdposix-cat link
     assert_output --partial 'File name too long'
 }
