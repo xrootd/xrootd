@@ -428,15 +428,29 @@ make_deep_dir() {
     done
 }
 
-# The calls which do not follow the final component do not follow it when
-# they map the path either, also where the check for a local link does not
-# see it: openat looks below its directory, the mapping below the current one
+# A relative path below a directory descriptor is local: it is never resolved
+# below the current directory, where its name may be a link to the server, or
+# a file below a virtual mount point
 @test "openat with O_EXCL below a directory does not follow a link of the current directory to the server" {
     mkdir out
     ln -s /xrootd/new.txt new.txt
     XROOTD_VMP="localhost:$SERVER_PORT:/xrootd/=/" run -0 xrdposix-open -x -d out new.txt
     [ "$(cat out/new.txt)" = 'Hello, world.' ]
     [ ! -e "$SERVER_DATA/new.txt" ]
+}
+
+@test "openat below a directory creates the file there, also in a current directory below a virtual mount point" {
+    mkdir vmp out
+    local vmp="$(cd vmp && pwd -P)"
+    echo 'This is a local text file.' > vmp/a.txt
+    echo 'This is a local text file.' > vmp/b.txt
+    cd vmp
+    XROOTD_VMP="localhost:$SERVER_PORT:$vmp/=/" run -0 xrdposix-open -d ../out a.txt
+    XROOTD_VMP="localhost:$SERVER_PORT:$vmp/=/" run -0 xrdposix-open -x -d ../out b.txt
+    [ "$(cat ../out/a.txt)" = 'Hello, world.' ]
+    [ "$(cat ../out/b.txt)" = 'Hello, world.' ]
+    [ ! -e "$SERVER_DATA/a.txt" ]
+    [ ! -e "$SERVER_DATA/b.txt" ]
 }
 
 # A name which does not exist locally is mapped as it is written, as for open

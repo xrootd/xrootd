@@ -242,6 +242,15 @@ static bool XrdOpenNoFollow(int oflag)
   return (oflag & O_NOFOLLOW) || (oflag & (O_CREAT|O_EXCL)) == (O_CREAT|O_EXCL);
 }
 
+// For the *at() calls: a relative path below a directory descriptor other than
+// the current directory is local. XrdPosix maps no directory descriptor to a
+// virtual mount point, and the path resolved below the current directory names
+// another file, which may be one of the server.
+static bool XrdBelowDirfd(int dirfd, const char *path)
+{
+  return dirfd != AT_FDCWD && path && *path != '/' && !XrdIsURL(path);
+}
+
 // open(2) takes a mode with O_CREAT, and with O_TMPFILE where it exists, as
 // __OPEN_NEEDS_MODE of glibc says
 static bool XrdOpenNeedsMode(int oflag)
@@ -675,12 +684,12 @@ extern "C"
     // With it, map the path as it is: a copy could cut it. A local link is
     // then the link itself, as for unlink: the system reports it.
     const char *upath = path;
-    bool local = false;
-    if (!(flags & AT_SYMLINK_NOFOLLOW)) {
+    bool local = XrdBelowDirfd(dirfd, path);
+    if (!local && !(flags & AT_SYMLINK_NOFOLLOW)) {
       ssize_t res = XrdResolveLink(path, unref, sizeof(unref));
       if (res < 0) return res;
       upath = XrdToMap(path, unref);
-    } else local = XrdIsLocalLink(path, dirfd);
+    } else if (!local) local = XrdIsLocalLink(path, dirfd);
     if (char *myPath = (local ? 0 : XrootPath.URL(upath, buff, sizeof(buff)))) {
       int ret = Xroot.Stat(myPath,  (struct stat *)buf);
       return (ret);
@@ -979,7 +988,8 @@ int XrdPosix_Openat(int dirfd, const char *path, int flag, ...)
   // component: the system refuses a local link there, whatever its target
   //
   myPath = 0;
-  if (!(path && XrdOpenNoFollow(flag) && XrdIsLocalLink(path, dirfd))) {
+  if (!XrdBelowDirfd(dirfd, path)
+  &&  !(path && XrdOpenNoFollow(flag) && XrdIsLocalLink(path, dirfd))) {
     ssize_t res = (XrdOpenNoFollow(flag)
                    ? XrdResolveParent(path, unref, sizeof(unref))
                    : XrdResolveLink(path, unref, sizeof(unref)));
@@ -1296,12 +1306,12 @@ int XrdPosix_Statx(int dirfd, const char *path, int flags,
     // With it, map the path as it is: a copy could cut it. A local link is
     // then the link itself, as for unlink: the system reports it.
     const char *upath = path;
-    bool local = false;
-    if (!(flags & AT_SYMLINK_NOFOLLOW)) {
+    bool local = XrdBelowDirfd(dirfd, path);
+    if (!local && !(flags & AT_SYMLINK_NOFOLLOW)) {
       ssize_t res = XrdResolveLink(path, unref, sizeof(unref));
       if (res < 0) return res;
       upath = XrdToMap(path, unref);
-    } else local = XrdIsLocalLink(path, dirfd);
+    } else if (!local) local = XrdIsLocalLink(path, dirfd);
     if (char *myPath = (local ? 0 : XrootPath.URL(upath, buff, sizeof(buff)))) {
       struct stat st{};
       if (int ret = XrdPosix_Stat(myPath, &st))
