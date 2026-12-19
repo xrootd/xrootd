@@ -7,6 +7,8 @@ find_package(CURL REQUIRED)
 
 add_unit_tests(
   SOURCES
+    XrdClHttpChecksumParser.cc
+    XrdClHttpHandlerQueue.cc
     XrdClHttpHeaderBuilderAppendMissing.cc
     XrdClHttpHeaderBuilderEntrySeparation.cc
     XrdClHttpHeaderBuilderForbiddenEntry.cc
@@ -14,6 +16,7 @@ add_unit_tests(
     XrdClHttpHeaderBuilderParsing.cc
     XrdClHttpParseTimeout.cc
     XrdClHttpTape.cc
+    XrdClHttpToken.cc
     XrdClHttpTokenFileParser.cc
     XrdClHttpUtil.cc
   LIBRARIES

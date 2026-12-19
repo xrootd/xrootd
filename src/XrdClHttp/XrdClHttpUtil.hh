@@ -96,6 +96,8 @@ public:
     HeaderParser() {}
 
     bool Parse(const std::string &headers);
+    bool Parse(const std::string &headers,
+               std::string_view toleratedInvalidFieldName);
 
     int64_t GetContentLength() const {return m_content_length;}
 
@@ -198,6 +200,11 @@ public:
     HandlerQueue(unsigned max_pending_ops);
 
     void Produce(std::shared_ptr<CurlOperation> handler);
+
+    // Enqueue without waiting for capacity.  This is intended for operations
+    // submitted by a curl worker callback, where waiting for another worker to
+    // drain a full queue can stall the entire worker pool.
+    bool TryProduce(std::shared_ptr<CurlOperation> handler);
 
     std::shared_ptr<CurlOperation> Consume(std::chrono::steady_clock::duration);
     std::shared_ptr<CurlOperation> TryConsume();

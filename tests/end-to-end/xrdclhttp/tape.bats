@@ -60,9 +60,36 @@ read_file() {
     assert_output --partial '"locality":"TAPE"'
 }
 
+@test "xrdfs lists the Tape REST endpoint of the origin" {
+    run -0 xrdfs xattr "$URL"
+    assert_line 'taperestapi.version = v1'
+    assert_line "taperestapi.uri = $ORIGIN_HTTPS/api/v1"
+    assert_line 'taperestapi.sitename = origin'
+}
+
+@test "xrdfs reports the version of the Tape REST API" {
+    run -0 xrdfs xattr "$URL" taperestapi.version
+    assert_output v1
+}
+
+@test "query tape reports the archive locality as JSON" {
+    run -0 xrdfs "$ORIGIN_HTTPS" query tape --json archiveinfo "$URL"
+    assert_output --partial '"locality":"TAPE"'
+}
+
 @test "xrdfs prepare -s returns the UUID of the stage request" {
     run -0 stage
     assert_output --regexp '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+}
+
+@test "prepare --wait stages the file with the requested lifetime and metadata" {
+    run -0 xrdfs xattr "$URL" user.status
+    assert_output NEARLINE
+    run -0 xrdfs prepare -s --pin-lifetime 86400 --metadata '{"origin":{"queue":"bulk"}}' \
+        --wait --timeout 15 "$URL"
+    assert_output --partial 'completed successfully.'
+    run -0 xrdfs xattr "$URL" user.status
+    assert_output ONLINE_AND_NEARLINE
 }
 
 @test "query prepare reports a completed stage request" {
@@ -114,6 +141,13 @@ read_file() {
     id=$(stage)
     xrdfs prepare -e "$id" "$URL"
     run ! read_file
+}
+
+@test "query prepare -d removes a stage request" {
+    id=$(stage)
+    run -0 xrdfs "$ORIGIN_HTTPS" query prepare -d "$id"
+    run -0 api "stage/$id"
+    assert_output 404
 }
 
 @test "a DELETE of a stage request returns 200" {

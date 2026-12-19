@@ -27,7 +27,36 @@
 
 #include <tinyxml.h>
 
+#include <cstring>
+
 using namespace XrdClHttp;
+
+namespace {
+
+bool ElementNameEquals(const TiXmlElement *element, const char *expected)
+{
+    if (!element || !element->Value()) return false;
+    const char *name = element->Value();
+    const char *separator = std::strrchr(name, ':');
+    return !strcasecmp(separator ? separator + 1 : name, expected);
+}
+
+// Compare the path component of an absolute URI or a DAV path. Collections
+// can be returned with a trailing slash even when the request omitted it.
+std::string_view DavPath(std::string_view href)
+{
+    href = href.substr(0, href.find_first_of("?#"));
+    const auto scheme = href.find("://");
+    if (scheme != std::string_view::npos) {
+        const auto start = href.find('/', scheme + 3);
+        if (start == std::string_view::npos) return "/";
+        href.remove_prefix(start);
+    }
+    while (href.size() > 1 && href.back() == '/') href.remove_suffix(1);
+    return href;
+}
+
+}
 
 CurlListdirOp::CurlListdirOp(XrdCl::ResponseHandler *handler, const std::string &url, const std::string &host_addr,
     bool set_response_info, struct timespec timeout, XrdCl::Log *logger, CreateConnCalloutType callout,
@@ -77,23 +106,29 @@ CurlListdirOp::WriteCallback(char *buffer, size_t size, size_t nitems, void *thi
 bool CurlListdirOp::ParseProp(DavEntry &entry, TiXmlElement *prop)
 {
     for (auto child = prop->FirstChildElement(); child != nullptr; child = child->NextSiblingElement()) {
-        if (!strcasecmp(child->Value(), "D:resourcetype") || !strcasecmp(child->Value(), "lp1:resourcetype")) {
-            auto collection = child->FirstChildElement("D:collection");
-            entry.m_isdir = collection != nullptr;
+        if (ElementNameEquals(child, "resourcetype")) {
+            entry.m_isdir = false;
+            for (auto type = child->FirstChildElement(); type != nullptr;
+                 type = type->NextSiblingElement()) {
+                if (ElementNameEquals(type, "collection")) {
+                    entry.m_isdir = true;
+                    break;
+                }
+            }
             if (entry.m_isdir && entry.m_size < 0) {
                 entry.m_size = 0;
             }
-        } else if (!strcasecmp(child->Value(), "D:getcontentlength") || !strcasecmp(child->Value(), "lp1:getcontentlength")) {
+        } else if (ElementNameEquals(child, "getcontentlength")) {
             auto size = child->GetText();
             if (size == nullptr) {
                 return false;
             }
             try {
                 entry.m_size = std::stoll(size);
-            } catch (std::invalid_argument &e) {
+            } catch (const std::exception &) {
                 return false;
             }
-        } else if (!strcasecmp(child->Value(), "D:getlastmodified") || !strcasecmp(child->Value(), "lp1:getlastmodified")) {
+        } else if (ElementNameEquals(child, "getlastmodified")) {
             auto lastmod = child->GetText();
             if (lastmod == nullptr) {
                 return false;
@@ -103,13 +138,13 @@ bool CurlListdirOp::ParseProp(DavEntry &entry, TiXmlElement *prop)
                 return false;
             }
             entry.m_lastmodified = timegm(&tm);
-        } else if (strcasecmp(child->Value(), "D:href") == 0) {
+        } else if (ElementNameEquals(child, "href")) {
             auto href = child->GetText();
             if (href == nullptr) {
                 return false;
             }
             entry.m_name = href;
-        } else if (!strcasecmp(child->Value(), "D:executable") || !strcasecmp(child->Value(), "lp1:executable")) {
+        } else if (ElementNameEquals(child, "executable")) {
             auto val = child->GetText();
             if (val == nullptr) {
                 return false;
@@ -128,31 +163,26 @@ CurlListdirOp::ParseResponse(TiXmlElement *response)
     DavEntry entry;
     bool success = false;
     for (auto child = response->FirstChildElement(); child != nullptr; child = child->NextSiblingElement()) {
-        if (!strcasecmp(child->Value(), "D:href")) {
+        if (ElementNameEquals(child, "href")) {
             auto href = child->GetText();
             if (href == nullptr) {
                 return {entry, false};
             }
-            // NOTE: This is not particularly robust; it assumes that the server is only returning
-            // a depth of exactly one.
-            std::string_view href_str(href);
-            auto first_non_slash = href_str.find_last_not_of('/');
-            if (first_non_slash != std::string_view::npos) {
-                href_str = href_str.substr(0, first_non_slash + 1);
+            const auto path = DavPath(href);
+            if (path.empty()) return {entry, false};
+            if (path == DavPath(GetUrl())) {
+                // A Depth: 1 response can put the collection anywhere.
+                return {entry, true};
             }
-            auto last_slash = href_str.find_last_of('/');
-            if (last_slash != std::string_view::npos) {
-                entry.m_name = href_str.substr(last_slash + 1);
-            } else {
-                entry.m_name = href;
-            }
+            const auto slash = path.find_last_of('/');
+            entry.m_name = slash == std::string_view::npos ? path : path.substr(slash + 1);
             continue;
         }
-        if (strcasecmp(child->Value(), "D:propstat")) {
+        if (!ElementNameEquals(child, "propstat")) {
             continue;
         }
         for (auto propstat = child->FirstChildElement(); propstat != nullptr; propstat = propstat->NextSiblingElement()) {
-            if (strcasecmp(propstat->Value(), "D:prop")) {
+            if (!ElementNameEquals(propstat, "prop")) {
                 continue;
             }
             success = ParseProp(entry, propstat);
@@ -161,7 +191,7 @@ CurlListdirOp::ParseResponse(TiXmlElement *response)
             }
         }
     }
-    return {entry, success};
+    return {entry, success && !entry.m_name.empty()};
 }
 
 void
@@ -181,14 +211,13 @@ CurlListdirOp::Success()
     }
 
     auto elem = doc.RootElement();
-    if (strcasecmp(elem->Value(), "D:multistatus")) {
+    if (!ElementNameEquals(elem, "multistatus")) {
         m_logger->Error(kLogXrdClHttp, "Unexpected XML response: %s", m_response.substr(0, 1024).c_str());
         Fail(XrdCl::errErrorResponse, kXR_FSError, "Server responded to directory listing unexpected XML root");
         return;
     }
-    bool skip = true;
     for (auto response = elem->FirstChildElement(); response != nullptr; response = response->NextSiblingElement()) {
-        if (strcasecmp(response->Value(), "D:response")) {
+        if (!ElementNameEquals(response, "response")) {
             continue;
         }
 
@@ -198,19 +227,12 @@ CurlListdirOp::Success()
             Fail(XrdCl::errErrorResponse, kXR_FSError, "Server responded with invalid directory listing");
             return;
         }
-        // Skip the first entry in the response, which is the directory itself
-        if (skip) {
-            skip = false;
-        } else {
-            uint32_t flags = XrdCl::StatInfo::Flags::IsReadable;
-            if (entry.m_isdir) {
-                flags |= XrdCl::StatInfo::Flags::IsDir;
-            }
-            if (entry.m_isexec) {
-                flags |= XrdCl::StatInfo::Flags::XBitSet;
-            }
-            dirlist->Add(new XrdCl::DirectoryList::ListEntry(m_host_addr, entry.m_name, new XrdCl::StatInfo("nobody", entry.m_size, flags, entry.m_lastmodified)));
-        }
+        if (entry.m_name.empty()) continue;
+        uint32_t flags = XrdCl::StatInfo::Flags::IsReadable;
+        if (entry.m_isdir) flags |= XrdCl::StatInfo::Flags::IsDir;
+        if (entry.m_isexec) flags |= XrdCl::StatInfo::Flags::XBitSet;
+        dirlist->Add(new XrdCl::DirectoryList::ListEntry(m_host_addr, entry.m_name,
+            new XrdCl::StatInfo("nobody", entry.m_size, flags, entry.m_lastmodified)));
     }
 
     m_logger->Debug(kLogXrdClHttp, "Successful propfind directory listing operation on %s (%u items)", m_url.c_str(), static_cast<unsigned>(dirlist->GetSize()));

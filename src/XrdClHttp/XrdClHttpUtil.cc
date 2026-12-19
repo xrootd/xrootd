@@ -170,7 +170,7 @@ void XrdClHttp::InjectBearerToken(
     if(url.GetParams().count("authz")) return;
     for(const auto &header : headers)
     {
-        if(header.first == "Authorization") return;
+        if(!strcasecmp(header.first.c_str(), "Authorization")) return;
     }
 
     const std::string token = GetBearerToken(logger);
@@ -378,6 +378,12 @@ bool HeaderParser::Base64Decode(
 // are passed on to the callback".
 bool HeaderParser::Parse(const std::string &header_line)
 {
+    return Parse(header_line, {});
+}
+
+bool HeaderParser::Parse(const std::string &header_line,
+                         std::string_view toleratedInvalidFieldName)
+{
     if (m_recv_all_headers) {
         m_recv_all_headers = false;
         m_recv_status_line = false;
@@ -419,9 +425,11 @@ bool HeaderParser::Parse(const std::string &header_line)
         return false;
     }
 
-    std::string header_name = header_line.substr(0, found);
+    const std::string_view raw_header_name(header_line.data(), found);
+    std::string header_name(raw_header_name);
     if (!Canonicalize(header_name)) {
-        return false;
+        return !toleratedInvalidFieldName.empty()
+            && raw_header_name == toleratedInvalidFieldName;
     }
 
     found += 1;
@@ -933,6 +941,46 @@ HandlerQueue::Produce(std::shared_ptr<CurlOperation> handler)
     lk.unlock();
     m_consumer_cv.notify_one();
     m_ops_produced.fetch_add(1, std::memory_order_relaxed);
+}
+
+bool
+HandlerQueue::TryProduce(std::shared_ptr<CurlOperation> handler)
+{
+    const auto handler_expiry = handler->GetOperationExpiry();
+    std::unique_lock<std::mutex> lk{m_mutex};
+    if (m_shutdown || m_ops.size() >= m_max_pending_ops ||
+        std::chrono::steady_clock::now() > handler_expiry) {
+        m_ops_rejected.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
+
+    try {
+        m_ops.push_back(std::move(handler));
+    } catch (...) {
+        m_ops_rejected.fetch_add(1, std::memory_order_relaxed);
+        return false;
+    }
+
+    char ready[] = "1";
+    while (true) {
+        auto result = write(m_write_fd, ready, 1);
+        if (result == -1) {
+            if (errno == EINTR) {
+                continue;
+            }
+            if (errno != EAGAIN && errno != EWOULDBLOCK) {
+                m_ops.pop_back();
+                m_ops_rejected.fetch_add(1, std::memory_order_relaxed);
+                return false;
+            }
+        }
+        break;
+    }
+
+    lk.unlock();
+    m_consumer_cv.notify_one();
+    m_ops_produced.fetch_add(1, std::memory_order_relaxed);
+    return true;
 }
 
 std::shared_ptr<CurlOperation>
