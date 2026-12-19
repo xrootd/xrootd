@@ -6,6 +6,10 @@ find_package(Python REQUIRED COMPONENTS Interpreter Development.Module)
 
 add_subdirectory(src)
 
+if(NOT CMAKE_SOURCE_DIR STREQUAL PROJECT_SOURCE_DIR)
+  include(client-payload.cmake)
+endif()
+
 # When building standalone or for PyPI, setup.py drives the build and takes
 # care of installation, so there is nothing else to do here.
 
@@ -23,11 +27,20 @@ endif()
 set_target_properties(client PROPERTIES BUILD_WITH_INSTALL_RPATH TRUE)
 
 if(APPLE)
-  set_target_properties(client PROPERTIES INSTALL_RPATH "@loader_path/../../..")
+  set_target_properties(client PROPERTIES INSTALL_RPATH "@loader_path;@loader_path/../../..")
 else()
-  set_target_properties(client PROPERTIES INSTALL_RPATH "\$ORIGIN/../../../../\$LIB")
+  set_target_properties(client PROPERTIES INSTALL_RPATH "\$ORIGIN;\$ORIGIN/../../../../\$LIB")
 endif()
 
+# Only the explicit client wheel exports console scripts. Keep the native
+# installation and distribution packaging on the original bindings wheel.
+if(PYXROOTD_COMMANDS)
+  set(client_dir ${CMAKE_CURRENT_BINARY_DIR}/client-wheel)
+  configure_file(setup.py ${client_dir}/setup.py)
+endif()
+
+set(PYXROOTD_COMMANDS "")
+set(PYXROOTD_PAYLOAD_DIR ${CMAKE_CURRENT_BINARY_DIR}/extension)
 configure_file(setup.py setup.py)
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/VERSION "${XRootD_VERSION_STRING}")
 
@@ -82,19 +95,21 @@ if(NOT PYXROOTD_STATUS EQUAL 0)
                       "package.\n${PYXROOTD_ERROR}")
 endif()
 
-set(PYXROOTD_WHEEL
-  ${CMAKE_CURRENT_BINARY_DIR}/dist/xrootd-${PYXROOTD_VERSION}-${PYXROOTD_TAG}.whl)
+set(PYXROOTD_WHEEL_NAME xrootd-${PYXROOTD_VERSION}-${PYXROOTD_TAG}.whl)
+set(PYXROOTD_WHEEL ${CMAKE_CURRENT_BINARY_DIR}/dist/${PYXROOTD_WHEEL_NAME})
 set(PYXROOTD_SITEDIR ${CMAKE_CURRENT_BINARY_DIR}/site-packages)
 
 message(STATUS "Python bindings wheel: ${PYXROOTD_WHEEL}")
 
-# The C++ dependencies of the wheel are tracked via the module built above.
+# The C++ dependencies are tracked via the native payload targets below.
 # The remaining files it packages have to be listed here, though. README.md
 # is in the list because setup.py reads it for the package description.
 
 set(PYXROOTD_SOURCES
   README.md
+  client-payload.cmake
   libs/__init__.py
+  libs/_cli.py
   libs/client/__init__.py
   libs/client/_version.py
   libs/client/copyprocess.py
@@ -106,6 +121,7 @@ set(PYXROOTD_SOURCES
   libs/client/glob_funcs.py
   libs/client/py.typed
   libs/client/responses.py
+  libs/client/tape.py
   libs/client/url.py
   libs/client/utils.py
   src/__init__.py)
@@ -126,41 +142,47 @@ else()
   set(PYXROOTD_PIP_OPTIONS)
 endif()
 
-# Stage exactly the module built above for setup.py to package, recreating
-# the staging directory every time so that a wheel can never pick up stale
-# files, such as a module left behind by a build with another Python version.
-# Clear the wheel directory as well, so that it holds exactly one wheel,
-# which allows it to be referred to with a wildcard when building packages.
-# The wheel is then unpacked so that the bindings can be imported from the
-# build directory, both by the tests below and for manual testing. Note that
-# this last step also verifies that the wheel has the predicted name.
+# Each wheel has its own setup.py and staging area. Run the supplied
+# staging commands before pip and leave exactly one wheel for packagers.
+function(add_python_wheel directory dependencies)
+  add_custom_command(
+    OUTPUT ${directory}/dist/${PYXROOTD_WHEEL_NAME}
+    ${ARGN}
+    COMMAND ${CMAKE_COMMAND} -E rm -rf ${directory}/dist
+    COMMAND ${PYXROOTD_ENV} ${Python_EXECUTABLE} -m pip wheel --no-deps --no-index
+            ${PYXROOTD_PIP_OPTIONS} --disable-pip-version-check --wheel-dir ${directory}/dist .
+    DEPENDS ${dependencies} ${PYXROOTD_SOURCES} ${directory}/setup.py
+    WORKING_DIRECTORY ${directory}
+    COMMENT "Building Python wheel in ${directory}/dist"
+    VERBATIM)
+
+  set_property(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES
+    ${directory}/build ${directory}/dist ${directory}/extension ${directory}/xrootd.egg-info)
+endfunction()
+
+add_python_wheel(${CMAKE_CURRENT_BINARY_DIR} client
+  COMMAND ${CMAKE_COMMAND} -E rm -rf ${PYXROOTD_PAYLOAD_DIR}
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${PYXROOTD_PAYLOAD_DIR}
+  COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:client> ${PYXROOTD_PAYLOAD_DIR})
+
+if(TARGET xrdfs AND TARGET xrdcp)
+  add_python_wheel(${client_dir}
+    "${PYXROOTD_PAYLOAD_TARGETS};${PYXROOTD_PAYLOAD_FILES}"
+    ${PYXROOTD_PAYLOAD_COMMANDS})
+  add_custom_target(PyXRootDClientWheel DEPENDS ${client_dir}/dist/${PYXROOTD_WHEEL_NAME})
+endif()
 
 add_custom_command(
-  OUTPUT ${PYXROOTD_WHEEL} ${PYXROOTD_SITEDIR}/pyxrootd/__init__.py
-  COMMAND ${CMAKE_COMMAND} -E rm -rf
-          ${CMAKE_CURRENT_BINARY_DIR}/extension ${CMAKE_CURRENT_BINARY_DIR}/dist
-  COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/extension
-  COMMAND ${CMAKE_COMMAND} -E copy
-          $<TARGET_FILE:client> ${CMAKE_CURRENT_BINARY_DIR}/extension
-  COMMAND ${PYXROOTD_ENV} ${Python_EXECUTABLE} -m pip wheel --no-deps --no-index
-          ${PYXROOTD_PIP_OPTIONS} --disable-pip-version-check --wheel-dir ${CMAKE_CURRENT_BINARY_DIR}/dist .
-  COMMAND ${Python_EXECUTABLE} -m pip install --no-deps --no-index --upgrade
+  OUTPUT ${PYXROOTD_SITEDIR}/pyxrootd/__init__.py
+  COMMAND ${CMAKE_COMMAND} -E rm -rf ${PYXROOTD_SITEDIR}
+  COMMAND ${Python_EXECUTABLE} -m pip install --no-deps --no-index
           --disable-pip-version-check --target ${PYXROOTD_SITEDIR} ${PYXROOTD_WHEEL}
-  DEPENDS client $<TARGET_FILE:client> ${PYXROOTD_SOURCES}
-          ${CMAKE_CURRENT_BINARY_DIR}/setup.py
-  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-  COMMENT "Building Python bindings wheel")
+  DEPENDS ${PYXROOTD_WHEEL}
+  COMMENT "Installing Python wheel for testing"
+  VERBATIM)
 
-add_custom_target(PyXRootD ALL DEPENDS ${PYXROOTD_WHEEL})
-
-# None of what pip leaves behind in the build directory is known to CMake.
-
-set_property(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES
-  ${CMAKE_CURRENT_BINARY_DIR}/build
-  ${CMAKE_CURRENT_BINARY_DIR}/dist
-  ${CMAKE_CURRENT_BINARY_DIR}/extension
-  ${CMAKE_CURRENT_BINARY_DIR}/xrootd.egg-info
-  ${PYXROOTD_SITEDIR})
+set_property(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES ${PYXROOTD_SITEDIR})
+add_custom_target(PyXRootD ALL DEPENDS ${PYXROOTD_SITEDIR}/pyxrootd/__init__.py)
 
 option(INSTALL_PYTHON_BINDINGS "Install Python bindings" TRUE)
 
