@@ -1264,10 +1264,12 @@ int XrdSecProtocolpwd::Authenticate(XrdSecCredentials *cred,
    }   
    hs->Tty = SessionSt.options & kOptsClntTty;
    //
-   // Client name
-   unsigned int ulen = hs->User.length();
-   ulen = (ulen > sizeof(CName)-1) ? sizeof(CName)-1 : ulen; 
-   if (ulen)
+   // Client name. A longer name does not fit into CName, and a cut name
+   // can be the name of another user: refuse it
+   if (hs->User.length() >= (int)sizeof(CName))
+      return ErrS(hs->ID,ei,bpar,bmai,0, kPWErrBadCreds,
+                  ": user name too long",stepstr);
+   if (hs->User.length() > 0)
       strcpy(CName, hs->User.c_str());
    // And set link to entity
    Entity.name = strdup(CName);
