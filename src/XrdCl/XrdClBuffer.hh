@@ -216,7 +216,7 @@ namespace XrdCl
       {
         char *bf = new char[pSize+1];
         bf[pSize] = 0;
-        memcpy( bf, pBuffer, pSize );
+        if( pSize ) memcpy( bf, pBuffer, pSize ); // pBuffer is null when empty
         std::string tmp = bf;
         delete [] bf;
         return tmp;
