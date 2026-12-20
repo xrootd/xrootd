@@ -108,6 +108,21 @@ static int XrdCheckDH (EVP_PKEY *pkey) {
 }
 
 //_____________________________________________________________________________
+static void XrdSetKey(EVP_CIPHER_CTX *ctx, const EVP_CIPHER *cipher,
+                      int len, const char *key)
+{
+   // Initialize ctx for the cipher with a key of len bytes, which is not the
+   // default length of the cipher: the length can be set only after an
+   // initialization with the cipher. That initialization fails when the
+   // cipher is not available, for example Blowfish without the legacy
+   // provider, and OpenSSL 4 then crashes in EVP_CIPHER_CTX_set_key_length().
+   // The caller checks the key length of ctx.
+   if (EVP_CipherInit_ex(ctx, cipher, 0, 0, 0, 1) &&
+       EVP_CIPHER_CTX_set_key_length(ctx, len))
+      EVP_CipherInit_ex(ctx, 0, 0, (const unsigned char *)key, 0, 1);
+}
+
+//_____________________________________________________________________________
 bool XrdCryptosslCipher::IsSupported(const char *cip)
 {
    // Check if the specified cipher is supported
@@ -153,9 +168,7 @@ XrdCryptosslCipher::XrdCryptosslCipher(const char *t, int l)
             valid = 1;
             // Try setting the key length
             if (l && l != ldef) {
-               EVP_CipherInit_ex(ctx, cipher, 0, 0, 0, 1);
-               EVP_CIPHER_CTX_set_key_length(ctx,l);
-               EVP_CipherInit_ex(ctx, 0, 0, (unsigned char *)ktmp, 0, 1);
+               XrdSetKey(ctx, cipher, l, ktmp);
                if (l == EVP_CIPHER_CTX_key_length(ctx)) {
                   // Use the l bytes at ktmp
                   SetBuffer(l,ktmp);
@@ -227,9 +240,7 @@ XrdCryptosslCipher::XrdCryptosslCipher(const char *t, int l,
       if (deflength) {
          EVP_CipherInit_ex(ctx, cipher, 0, (unsigned char *)Buffer(), 0, 1);
       } else {
-         EVP_CipherInit_ex(ctx, cipher, 0, 0, 0, 1);
-         EVP_CIPHER_CTX_set_key_length(ctx,Length());
-         EVP_CipherInit_ex(ctx, 0, 0, (unsigned char *)Buffer(), 0, 1);
+         XrdSetKey(ctx, cipher, Length(), Buffer());
       }
    }
 }
@@ -411,9 +422,7 @@ XrdCryptosslCipher::XrdCryptosslCipher(XrdSutBucket *bck)
          if (deflength) {
             EVP_CipherInit_ex(ctx, cipher, 0, (unsigned char *)Buffer(), 0, 1);
          } else {
-            EVP_CipherInit_ex(ctx, cipher, 0, 0, 0, 1);
-            EVP_CIPHER_CTX_set_key_length(ctx,Length());
-            EVP_CipherInit_ex(ctx, 0, 0, (unsigned char *)Buffer(), 0, 1);
+            XrdSetKey(ctx, cipher, Length(), Buffer());
          }
       } else
          valid = 0;
@@ -597,9 +606,7 @@ XrdCryptosslCipher::XrdCryptosslCipher(bool padded, int bits, char *pub,
                int ldef = EVP_CIPHER_key_length(cipher);
                // Try setting the key length
                if ((int)ltmp != ldef) {
-                  EVP_CipherInit_ex(ctx, cipher, 0, 0, 0, 1);
-                  EVP_CIPHER_CTX_set_key_length(ctx,ltmp);
-                  EVP_CipherInit_ex(ctx, 0, 0, (unsigned char *)ktmp, 0, 1);
+                  XrdSetKey(ctx, cipher, ltmp, ktmp);
                   if ((int)ltmp == EVP_CIPHER_CTX_key_length(ctx)) {
                      // Use the ltmp bytes at ktmp
                      SetBuffer(ltmp,ktmp);
@@ -824,9 +831,7 @@ bool XrdCryptosslCipher::Finalize(bool padded,
             int ldef = EVP_CIPHER_key_length(cipher);
             // Try setting the key length
             if ((int)ltmp != ldef) {
-               EVP_CipherInit_ex(ctx, cipher, 0, 0, 0, 1);
-               EVP_CIPHER_CTX_set_key_length(ctx,ltmp);
-               EVP_CipherInit_ex(ctx, 0, 0, (unsigned char *)ktmp, 0, 1);
+               XrdSetKey(ctx, cipher, ltmp, ktmp);
                if ((int)ltmp == EVP_CIPHER_CTX_key_length(ctx)) {
                   // Use the ltmp bytes at ktmp
                   SetBuffer(ltmp,ktmp);
@@ -1205,7 +1210,10 @@ int XrdCryptosslCipher::EncDec(int enc, const char *in, int lin, char *out)
          return 0;
       }
       // Set key length
-      EVP_CIPHER_CTX_set_key_length(ctx,Length());
+      if (!EVP_CIPHER_CTX_set_key_length(ctx,Length())) {
+         DEBUG("error setting the key length");
+         return 0;
+      }
       // Set key and IV
       if (!EVP_CipherInit_ex(ctx, 0, 0, (unsigned char *)Buffer(), iv, enc)) {
          DEBUG("error initializing - 2");

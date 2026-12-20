@@ -29,10 +29,10 @@
 
 #include <openssl/evp.h>
 #if OPENSSL_VERSION_NUMBER >= 0x30000000L
-#include <openssl/provider.h>
 #endif
 
 #include "XrdCrypto/XrdCryptoLite_BFecb.hh"
+#include "XrdCrypto/XrdCryptosslCompat.hh"
 #include "XrdOuc/XrdOucUtils.hh"
 
 /******************************************************************************/
@@ -44,25 +44,8 @@ XrdCryptoLite_BFecb::XrdCryptoLite_BFecb(bool&                aOK,
                                                unsigned int   keylen)
                     : decCTX(0), encCTX(0)
 {
-#if OPENSSL_VERSION_NUMBER >= 0x30000000L
-// With openssl v3 the blowfish cipher is only available via the "legacy"
-// provider. Legacy is typically not enabled by default (but can be via
-// openssl.cnf) so it is loaded here. Explicitly loading a provider will
-// disable the automatic loading of the "default" one. The default might
-// not have already been loaded, or standard algorithms might be available
-// via another configured provider, such as FIPS. So an attempt is made to
-// fetch a common default algorithm, possibly automaticlly loading the
-// default provider. Afterwards the legacy provider is loaded.
-//
-   static struct loadProviders {
-      loadProviders() {
-         EVP_MD *mdp = EVP_MD_fetch(NULL, "SHA2-256", NULL);
-         if (mdp) EVP_MD_free(mdp);
-         // Load legacy provider into the default (NULL) library context
-         (void) OSSL_PROVIDER_load(NULL, "legacy");
-      }
-   } lp;
-#endif
+   // Blowfish is in the legacy provider of OpenSSL
+   XrdCryptosslLoadLegacy();
 
 // Handle auto generation of a random key
 //

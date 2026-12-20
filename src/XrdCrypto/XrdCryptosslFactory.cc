@@ -35,6 +35,7 @@
 #include "XrdCrypto/XrdCryptosslFactory.hh"
 #include "XrdCrypto/XrdCryptosslAux.hh"
 #include "XrdCrypto/XrdCryptosslCipher.hh"
+#include "XrdCrypto/XrdCryptosslCompat.hh"
 #include "XrdCrypto/XrdCryptosslMsgDigest.hh"
 #include "XrdCrypto/XrdCryptosslRSA.hh"
 #include "XrdCrypto/XrdCryptosslX509.hh"
@@ -75,6 +76,10 @@ XrdCryptosslFactory::XrdCryptosslFactory() :
       {std::cerr <<"XrdCryptosslFactory: " <<eText <<std::endl;
        abort();
       }
+
+   // Blowfish, the default cipher, is in the legacy provider of OpenSSL
+   //
+   XrdCryptosslLoadLegacy();
 
    // Init Random machinery
    //
