@@ -114,7 +114,7 @@ static inline void fseteof(FILE *fp)
 // A root:// URL names a remote file as it is written
 static bool XrdIsURL(const char *path)
 {
-  return *path && XrootPath.URL(path, 0, 0) == path;
+  return path && *path && XrootPath.URL(path, 0, 0) == path;
 }
 
 // The path to map to a server: a root:// URL as it is, which URL() returns
