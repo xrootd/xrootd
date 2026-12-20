@@ -38,6 +38,14 @@ namespace XrdCl
   using namespace XrdZip;
 
   //---------------------------------------------------------------------------
+  // True if the range of the given offset and size ends at or before limit
+  //---------------------------------------------------------------------------
+  static inline bool InRange( uint64_t offset, uint64_t size, uint64_t limit )
+  {
+    return offset <= limit && size <= limit - offset;
+  }
+
+  //---------------------------------------------------------------------------
   // Read data from a given file
   //---------------------------------------------------------------------------
   template<typename RSP>
@@ -86,6 +94,19 @@ namespace XrdCl
     uint64_t uncompressedSize = cdfh->uncompressedSize;
     if( uncompressedSize == std::numeric_limits<uint32_t>::max() && cdfh->extra )
       uncompressedSize = cdfh->extra->uncompressedSize;
+
+    // The data of the file are between its local file header and the next
+    // record, and a stored file has the same size before and after the
+    // compression. The reads below take the data from this range, and the
+    // copy of a small archive is in memory, thus refuse other values.
+    uint64_t lfhOffset = CDFH::GetOffset( *cdfh );
+    if( nextRecordOffset > cdOffset || nextRecordOffset < lfhOffset ||
+        nextRecordOffset - lfhOffset < uint64_t( LFH::lfhBaseSize ) + descsize ||
+        nextRecordOffset - lfhOffset - LFH::lfhBaseSize - descsize < filesize ||
+        ( cdfh->compressionMethod == 0 && uncompressedSize != filesize ) )
+      return XRootDStatus( stError, errDataError, 0,
+                           "ZIP Central Directory corrupted." );
+
     uint64_t sizeTillEnd = relativeOffset > uncompressedSize ?
                            0 : uncompressedSize - relativeOffset;
     if( size > sizeTillEnd ) size = sizeTillEnd;
@@ -307,7 +328,8 @@ namespace XrdCl
                                 // check the status is OK
                                 if( !status.IsOK() ) return;
 
-                                const char *buff = reinterpret_cast<char*>( chunk.buffer );
+                                const char *chunkbuf = reinterpret_cast<char*>( chunk.buffer );
+                                const char *buff = chunkbuf;
                                 while( true )
                                 {
                                   switch( openstage )
@@ -326,17 +348,21 @@ namespace XrdCl
                                       eocd.reset( new EOCD( eocdBlock, chunk.length - uint32_t(eocdBlock - buff) ) );
                                       log->Dump( ZipMsg, "[%p] EOCD record parsed: %s", (void*)this,
                                                          eocd->ToString().c_str() );
-                                      if(eocd->cdOffset > archsize || eocd->cdOffset + eocd->cdSize > archsize)
-                                        throw bad_data();
                                       }
                                       catch(const bad_data &ex){
                                         XRootDStatus error( stError, errDataError, 0,
                                                             "End-of-central-directory signature corrupted." );
                                         Pipeline::Stop( error );
                                       }
+                                      // The central directory must be in the archive, unless
+                                      // the ZIP64 records below give its place
+                                      XRootDStatus cdError( stError, errDataError, 0,
+                                                            "End-of-central-directory record corrupted." );
                                       // Do we have the whole archive?
                                       if( chunk.length == archsize )
                                       {
+                                        if( !InRange( eocd->cdOffset, eocd->cdSize, archsize ) )
+                                          Pipeline::Stop( cdError );
                                         // If we managed to download the whole archive we don't need to
                                         // worry about zip64, it is so small that standard EOCD will do
                                         cdoff     = eocd->cdOffset;
@@ -363,6 +389,8 @@ namespace XrdCl
 
                                       // It's not ZIP64, we already know where the CD records are
                                       // we need to read more data
+                                      if( !InRange( eocd->cdOffset, eocd->cdSize, archsize ) )
+                                        Pipeline::Stop( cdError );
                                       cdoff     = eocd->cdOffset;
                                       orgcdsz   = eocd->cdSize;
                                       orgcdcnt  = eocd->nbCdRec;
@@ -382,10 +410,19 @@ namespace XrdCl
                                       log->Dump( ZipMsg, "[%p] EOCDL record parsed: %s",
                                                          (void*)this, eocdl->ToString().c_str() );
 
+                                      // The ZIP64 EOCD record must end before its locator
+                                      uint64_t locoff = chunk.offset + uint64_t( buff - chunkbuf );
+                                      if( !InRange( eocdl->zip64EocdOffset, ZIP64_EOCD::zip64EocdBaseSize, locoff ) )
+                                      {
+                                        XRootDStatus error( stError, errDataError, 0,
+                                                            "ZIP64 End-of-central-directory locator corrupted." );
+                                        Pipeline::Stop( error );
+                                      }
+
                                       if( chunk.offset > eocdl->zip64EocdOffset )
                                       {
                                         // we need to read more data, adjust the read arguments
-                                        rdsize = archsize - eocdl->zip64EocdOffset;
+                                        rdsize = ZIP64_EOCD::zip64EocdBaseSize;
                                         rdoff  = eocdl->zip64EocdOffset;
                                         buffer.reset( new char[*rdsize] );
                                         rdbuff = buffer.get();
@@ -395,15 +432,16 @@ namespace XrdCl
                                         Pipeline::Repeat();
                                       }
 
-                                      buff = buffer.get() + ( eocdl->zip64EocdOffset - chunk.offset );
+                                      buff = chunkbuf + ( eocdl->zip64EocdOffset - chunk.offset );
                                       openstage = HaveZip64EocdBlk;
                                       continue;
                                     }
 
                                     case HaveZip64EocdBlk:
                                     {
-                                      uint32_t signature = to<uint32_t>( buff );
-                                      if( signature != ZIP64_EOCD::zip64EocdSign )
+                                      // a read of the record can return less data
+                                      if( !InRange( buff - chunkbuf, ZIP64_EOCD::zip64EocdBaseSize, chunk.length ) ||
+                                          to<uint32_t>( buff ) != ZIP64_EOCD::zip64EocdSign )
                                       {
                                         XRootDStatus error( stError, errDataError, 0,
                                                             "ZIP64 End-of-central-directory signature not found." );
@@ -412,6 +450,16 @@ namespace XrdCl
                                       zip64eocd.reset( new ZIP64_EOCD( buff ) );
                                       log->Dump( ZipMsg, "[%p] ZIP64EOCD record parsed: %s",
                                                          (void*)this, zip64eocd->ToString().c_str() );
+
+                                      // The central directory must be in the archive, and
+                                      // its size must fit in the 32-bit size of the read
+                                      if( !InRange( zip64eocd->cdOffset, zip64eocd->cdSize, archsize ) ||
+                                          zip64eocd->cdSize > std::numeric_limits<uint32_t>::max() )
+                                      {
+                                        XRootDStatus error( stError, errDataError, 0,
+                                                            "ZIP64 End-of-central-directory record corrupted." );
+                                        Pipeline::Stop( error );
+                                      }
 
                                       // now we can read the CD records, adjust the read arguments
                                       cdoff     = zip64eocd->cdOffset;
@@ -429,6 +477,13 @@ namespace XrdCl
 
                                     case HaveCdRecords:
                                     {
+                                      // a read of the central directory can return less data
+                                      if( !InRange( buff - chunkbuf, orgcdsz, chunk.length ) )
+                                      {
+                                        XRootDStatus error( stError, errDataError, 0,
+                                                            "ZIP Central Directory corrupted." );
+                                        Pipeline::Stop( error );
+                                      }
                                       // make a copy of the original CDFH records
                                       orgcdbuf.reserve( orgcdsz );
                                       std::copy( buff, buff + orgcdsz, std::back_inserter( orgcdbuf ) );
@@ -439,15 +494,23 @@ namespace XrdCl
                                         else
                                           std::tie( cdvec, cdmap ) = CDFH::Parse( buff, eocd->cdSize, eocd->nbCdRec );
                                         log->Dump( ZipMsg, "[%p] CD records parsed.", (void*)this );
+                                        // A value of 0xFFFFFFFF says that the ZIP64 extra field
+                                        // has the value. Use 64 bits for the sums.
+                                        const uint32_t marker = std::numeric_limits<uint32_t>::max();
                                         uint64_t sumCompSize = 0;
-                                        for (auto it = cdvec.begin(); it != cdvec.end(); it++)
+                                        for( auto &cdfh : cdvec )
                                         {
-                                          sumCompSize += (*it)->IsZIP64() ? (*it)->extra->compressedSize : (*it)->compressedSize;
-                                          if ((*it)->offset > archsize || (*it)->offset + (*it)->compressedSize > archsize)
+                                          if( !cdfh->extra && ( cdfh->offset == marker ||
+                                                                cdfh->compressedSize == marker ||
+                                                                cdfh->uncompressedSize == marker ) )
                                             throw bad_data();
+                                          uint64_t compressedSize = cdfh->compressedSize == marker ?
+                                                                    cdfh->extra->compressedSize : cdfh->compressedSize;
+                                          if( !InRange( CDFH::GetOffset( *cdfh ), compressedSize, archsize ) ||
+                                              compressedSize > archsize - sumCompSize )
+                                            throw bad_data();
+                                          sumCompSize += compressedSize;
                                         }
-                                        if (sumCompSize > archsize)
-                                          throw bad_data();
                                       }
                                       catch( const bad_data &ex )
                                       {
