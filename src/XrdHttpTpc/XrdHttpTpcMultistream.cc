@@ -331,7 +331,9 @@ int TPCHandler::RunCurlWithStreamsImpl(XrdHttpExtReq &req, State &state,
     off_t last_advance_bytes = 0;
     time_t last_advance_time = time(NULL);
     time_t transfer_start = last_advance_time;
-    CURLcode res = static_cast<CURLcode>(-1);
+    // No transfer is done yet. CURL_LAST is a code which curl never returns;
+    // -1 is no value of CURLcode.
+    CURLcode res = CURL_LAST;
     CURLMcode mres = CURLM_OK;
     do {
         time_t now = time(NULL);
@@ -394,7 +396,7 @@ int TPCHandler::RunCurlWithStreamsImpl(XrdHttpExtReq &req, State &state,
                 }
             }
         } while (msg);
-        if (res != static_cast<CURLcode>(-1) && res != CURLE_OK) {
+        if (res != CURL_LAST && res != CURLE_OK) {
             std::stringstream ss;
             ss << "Breaking loop due to failed curl transfer: " << curl_easy_strerror(res);
             logTransferEvent(LogMask::Debug, rec, "MULTISTREAM_CURL_FAILURE",
@@ -450,12 +452,12 @@ int TPCHandler::RunCurlWithStreamsImpl(XrdHttpExtReq &req, State &state,
         if (msg && (msg->msg == CURLMSG_DONE)) {
             CURL *easy_handle = msg->easy_handle;
             mch.FinishCurlXfer(easy_handle);
-            if (res == CURLE_OK || res == static_cast<CURLcode>(-1))
+            if (res == CURLE_OK || res == CURL_LAST)
                 res = msg->data.result;  // Transfer result will be examined below.
         }
     } while (msg);
 
-    if (!state.GetErrorCode() && res == static_cast<CURLcode>(-1)) { // No transfers returned?!?
+    if (!state.GetErrorCode() && res == CURL_LAST) { // No transfers returned?!?
         logTransferEvent(LogMask::Error, rec, "MULTISTREAM_ERROR",
             "Internal state error in libcurl");
         throw std::runtime_error("Internal state error in libcurl");
