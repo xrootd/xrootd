@@ -246,7 +246,9 @@ const char *XrdNetAddr::Set(const char *hSpec, int pNum)
            IP.v6.sin6_addr       = in6addr_any;
            protType              = PF_INET6;
           }
-       if (pNum < 0) pNum= -pNum;
+       // PortInSpec is INT_MIN, which has no positive value: no port is set
+       if (pNum == PortInSpec) pNum = 0;
+          else if (pNum < 0) pNum= -pNum;
        IP.v6.sin6_port   = htons(static_cast<short>(pNum));
        return 0;
       }
