@@ -262,6 +262,7 @@ public:
    bool              Tty;           // Terminal attached / not attached
    int               Step;          // Current step
    int               LastStep;      // Step required at previous iteration
+   bool              SaveCreds;     // Server: save the next credentials
    String            ErrMsg;        // Last error message
    int               SysPwd;        // 0 = no, 1 = Unix sys pwd, 2 = AFS pwd
    String            AFScell;       // AFS cell if it makes sense
@@ -270,7 +271,7 @@ public:
    pwdHSVars() { Iter = 0; TimeStamp = -1; CryptoMod = ""; User = ""; Tag = "";
                  RemVers = -1; CF = 0; Hcip = 0; Rcip = 0;
                  ID = ""; Cref = 0; Pent = 0; RtagOK = 0; Tty = 0;
-                 Step = 0; LastStep = 0; ErrMsg = "";
+                 Step = 0; LastStep = 0; SaveCreds = false; ErrMsg = "";
                  SysPwd = 0; AFScell = "";
                  Status.ctype = 0; Status.action = 0; Status.options = 0; Parms = 0;}
 

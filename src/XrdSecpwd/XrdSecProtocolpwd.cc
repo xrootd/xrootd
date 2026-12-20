@@ -151,6 +151,8 @@ static const short kOptsExpCred = 0x0100;
 static const short kOptsCrypPwd = 0x0200;
 static const short kOptsChngPwd = 0x0400;
 static const short kOptsAFSPwd  = 0x0800;
+// The options which the client sets: the server keeps the others itself
+static const short kOptsClient  = kOptsClntTty | kOptsChngPwd;
 // One day in secs
 static const int kOneDay = 86400; 
 
@@ -277,6 +279,7 @@ XrdSecProtocolpwd::XrdSecProtocolpwd(int opts, const char *hname,
       hs->Tty = (isatty(0) == 0 || isatty(1) == 0) ? 0 : 1;
       hs->Step = 0;             // Current step
       hs->LastStep = 0;         // Step required at previous iteration
+      hs->SaveCreds = false;    // Server: save the next credentials
    } else {
       PRINT("could not create handshake vars object");
    }
@@ -1166,6 +1169,32 @@ if ((hs->Step == kXPS_init) || (hs->Step == kXPS_puk))
 /*                          A u t h e n t i c a t e                           */
 /******************************************************************************/
 
+/******************************************************************************/
+/*                   C l i e n t S t e p E x p e c t e d                      */
+/******************************************************************************/
+
+static bool ClientStepExpected(int laststep, int step)
+{
+   // Check that the step of the client answers the step which the server
+   // sent at the previous iteration (none for the first message)
+
+   switch (laststep) {
+      case kXPS_none:
+      case kXPS_puk:
+      case kXPS_signedrtag:
+         return (step == kXPC_normal || step == kXPC_verifysrv ||
+                 step == kXPC_autoreg);
+      case kXPS_credsreq:
+         return (step == kXPC_creds);
+      case kXPS_rtag:
+         return (step == kXPC_signedrtag);
+      case kXPS_failure:
+         return (step == kXPC_failureack);
+      default:
+         return false;
+   }
+}
+
 int XrdSecProtocolpwd::Authenticate(XrdSecCredentials *cred,
                                     XrdSecParameters **parms,
                                     XrdOucErrInfo     *ei)
@@ -1240,6 +1269,12 @@ int XrdSecProtocolpwd::Authenticate(XrdSecCredentials *cred,
    if (QTRACE(Dump)) {
       bpar->Dump(stepstr);
    }
+   //
+   // The server decides the sequence of the handshake: the client can only
+   // answer the request of the previous iteration
+   if (!ClientStepExpected(hs->LastStep, hs->Step))
+      return ErrS(hs->ID,ei,bpar,0,0,kPWErrBadOpt,
+                  ": not expected after ",ServerStepStr(hs->LastStep),stepstr);
 
    //
    // Find first crypto module to be used
@@ -1262,6 +1297,12 @@ int XrdSecProtocolpwd::Authenticate(XrdSecCredentials *cred,
    } else {
       NOTIFY("no bucket kXRS_status found in main buffer");
    }   
+   //
+   // The client sends back the options of the server, but only the
+   // options of the client come from it: the others are the state of the
+   // server
+   SessionSt.options = (SessionSt.options & kOptsClient) |
+                       (hs->Status.options & ~kOptsClient);
    hs->Tty = SessionSt.options & kOptsClntTty;
    //
    // Client name. A longer name does not fit into CName, and a cut name
@@ -1292,7 +1333,10 @@ int XrdSecProtocolpwd::Authenticate(XrdSecCredentials *cred,
       return ErrS(hs->ID,ei,bpar,bmai,0,kPWErrBadRndmTag,stepstr,ClntMsg.c_str());
    //
    // Now action depens on the step
-   bool savecreds = (SessionSt.options & kOptsExpCred);
+   // Only after a successful check of the credentials at the previous
+   // iteration, the server saves new credentials
+   bool savecreds = hs->SaveCreds;
+   hs->SaveCreds = false;
    switch (hs->Step) {
 
    case kXPC_verifysrv:
@@ -1304,8 +1348,10 @@ int XrdSecProtocolpwd::Authenticate(XrdSecCredentials *cred,
 
    case kXPC_signedrtag:
       //
-      // Client signed the random challenge we sent: if we are here,
-      // everything was fine
+      // Client signed the random challenge we sent: the server asked for
+      // it only after a successful check of the credentials
+      if (!(hs->RtagOK))
+         return ErrS(hs->ID,ei,bpar,bmai,0,kPWErrNoRndmTag,stepstr);
       kS_rc = kpST_ok;
       nextstep = kXPS_none;
       break;
@@ -1504,6 +1550,7 @@ if (hs->Step == kXPC_normal)
             SessionSt.ctype = kpCT_new;
             // So we can save at next round
             SessionSt.options |= kOptsExpCred;
+            hs->SaveCreds = true;
          }
          // Create buffer to keep the credentials, if required
          if (KeepCreds) {
@@ -1566,6 +1613,8 @@ if (hs->Step == kXPC_normal)
          }
       //
       // We set some options in the option field of a pwdStatus_t structure
+      // and keep them for the next iteration
+      hs->Status = SessionSt;
       int *pst = (int *) new char[sizeof(pwdStatus_t)];
       memcpy(pst,&SessionSt,sizeof(pwdStatus_t));
       *pst = htonl(*pst);
