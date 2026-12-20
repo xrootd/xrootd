@@ -41,6 +41,7 @@
 #include "XrdHttpTrace.hh"
 #include "XrdHttpExtHandler.hh"
 #include "XrdHttpHeaderUtils.hh"
+#include <cstddef>
 #include <cstring>
 #include <arpa/inet.h>
 #include <sstream>
@@ -2901,7 +2902,6 @@ void XrdHttpReq::getReadResponse(XrdHttpIOList &received) {
   received.clear();
 
   if (ntohs(xrdreq.header.requestid) == kXR_readv) {
-    readahead_list *l;
     char *p;
     kXR_int32 len;
 
@@ -2909,8 +2909,9 @@ void XrdHttpReq::getReadResponse(XrdHttpIOList &received) {
     for (int i = 0; i < iovN; i++) {
 
       for (p = (char *) iovP[i].iov_base; p < (char *) iovP[i].iov_base + iovP[i].iov_len;) {
-        l = (readahead_list *) p;
-        memcpy(&len, &l->rlen, sizeof(kXR_int32));
+        // The headers in the response have no alignment, so copy the length
+        // from its offset, without a member access through a pointer
+        memcpy(&len, p + offsetof(readahead_list, rlen), sizeof(kXR_int32));
         len = ntohl(len);
 
         received.emplace_back(p+sizeof(readahead_list), -1, len);
