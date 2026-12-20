@@ -45,7 +45,7 @@ public:
       if (offset < 0) return -EINVAL;
       if ((size_t) offset >= m_bytes.size()) return 0;
       size_t n = std::min(size, m_bytes.size() - (size_t) offset);
-      memcpy(buffer, m_bytes.data() + offset, n);
+      if (n) memcpy(buffer, m_bytes.data() + offset, n);
       return (ssize_t) n;
    }
 
@@ -57,7 +57,7 @@ public:
       if (offset < 0) return -EINVAL;
       if (m_bytes.size() < (size_t) offset + size)
          m_bytes.resize((size_t) offset + size);
-      memcpy(m_bytes.data() + offset, buffer, size);
+      if (size) memcpy(m_bytes.data() + offset, buffer, size);
       return (ssize_t) size;
    }
 };
