@@ -96,17 +96,20 @@ namespace XrdZip
     //! Finds the Zip64 extended information extra field
     //!
     //! @return : pointer to the buffer holding ZIP64 extra field, nullptr
-    //!           on failure
+    //!           on failure or if the field does not fit in the given length
     //-------------------------------------------------------------------------
     inline static const char* Find( const char *buffer, uint16_t length )
     {
-      const char *end = buffer + length;
-      while( buffer < end )
+      const size_t hdrsize = 2 * sizeof( uint16_t );
+      size_t left = length;
+      while( left >= hdrsize )
       {
         uint16_t signature = to<uint16_t>( buffer );
         uint16_t datasize  = to<uint16_t>( buffer + 2 );
+        if( datasize > left - hdrsize ) return nullptr;
         if( signature == headerID ) return buffer;
-        buffer += 2 * sizeof( uint16_t ) + datasize;
+        buffer += hdrsize + datasize;
+        left   -= hdrsize + datasize;
       }
       return nullptr;
     }
