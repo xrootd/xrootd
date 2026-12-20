@@ -10,5 +10,6 @@ add_bats_tests(api.bats)
 # than the default limit of 300 s on a slow host.
 add_bats_tests(cluster.bats PROPERTIES TIMEOUT 1200 LABELS slow)
 
+add_bats_tests(exit.bats)
 add_bats_tests(fork.bats)
 add_bats_tests(transport.bats)

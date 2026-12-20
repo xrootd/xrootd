@@ -1365,6 +1365,86 @@ int CloseAtExit( const std::vector<std::string> &args )
   return 0;
 }
 
+// unclosed <url> <how> [pid]: open the file for write with POSC (persist on
+// successful close), write "data", and end the program without a close of
+// the file. <how> is:
+//   return - the File is a variable of this function
+//   static - the File has static storage, and exists before the first request
+//   leak   - the program never deletes the File
+//   exit   - this function calls exit(), thus the File is not destroyed
+//   stop   - as static, but first send SIGSTOP to the process <pid>
+//   fork   - fork, and the child calls exit(); then the parent writes "data"
+//            again, and closes the file
+//   child  - as fork, but first the child opens <url>-child as above, writes
+//            "data", and calls exit() without a close
+//   exec   - as fork, but the child runs the program "true"
+int Unclosed( const std::vector<std::string> &args )
+{
+  const std::string how = args.size() >= 2 ? args[1] : "";
+  if( !( ( args.size() == 2 &&
+           ( how == "return" || how == "static" || how == "leak" ||
+             how == "exit" || how == "fork" || how == "child" ||
+             how == "exec" ) ) ||
+         ( args.size() == 3 && how == "stop" ) ) )
+    Usage( "unclosed <url> return|static|leak|exit|fork|child|exec, "
+           "or unclosed <url> stop <pid>" );
+
+  // Make the static file before the first request: its destructor then runs
+  // after the exit handler of the client
+  static File staticFile;
+  File        localFile;
+  File       &file = ( how == "static" || how == "stop" ) ? staticFile :
+                     how == "leak" ? *new File : localFile;
+
+  auto openAndWrite = []( File &f, const std::string &url )
+  {
+    Check( f.Open( url, OpenFlags::Delete | OpenFlags::Write | OpenFlags::POSC,
+                   Access::UR | Access::UW ), "open" );
+    Check( f.Write( 0, 4, "data" ), "write" );
+  };
+  openAndWrite( file, args[0] );
+
+  if( how == "exit" )
+    exit( 0 );
+
+  if( how == "stop" && kill( static_cast<pid_t>( ToNumber( args[2] ) ), SIGSTOP ) != 0 )
+    throw Failure{ ExitError, "cannot stop process " + args[2] };
+
+  if( how == "fork" || how == "child" || how == "exec" )
+  {
+    pid_t pid = fork();
+    if( pid < 0 ) throw Failure{ ExitError, "fork failed" };
+    if( pid == 0 )
+    {
+      if( how == "exec" )
+      {
+        execlp( "true", "true", static_cast<char*>( nullptr ) );
+        _exit( ExitError );
+      }
+      if( how == "child" )
+      {
+        try
+        {
+          openAndWrite( *new File, args[0] + "-child" );
+        }
+        catch( const Failure &failure )
+        {
+          std::cerr << failure.message << std::endl;
+          _exit( failure.code );
+        }
+      }
+      exit( 0 );
+    }
+    int status = 0;
+    if( waitpid( pid, &status, 0 ) != pid || !WIFEXITED( status ) ||
+        WEXITSTATUS( status ) != 0 )
+      throw Failure{ ExitError, "the child failed" };
+    Check( file.Write( 4, 4, "data" ), "write" );
+    Check( file.Close(), "close" );
+  }
+  return 0;
+}
+
 const std::map<std::string, std::function<int( const std::vector<std::string>& )>> Commands =
 {
   { "read",       Read            },
@@ -1390,6 +1470,7 @@ const std::map<std::string, std::function<int( const std::vector<std::string>& )
   { "fork",       Fork            },
   { "open-users", OpenUsers       },
   { "close-at-exit", CloseAtExit  },
+  { "unclosed",   Unclosed        },
   { "socket",     SocketHandShake },
   { "poller",     PollerHandShake },
   { "socket-transfer", SocketTransfer },

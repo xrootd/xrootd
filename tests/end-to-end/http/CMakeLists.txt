@@ -27,6 +27,7 @@ add_bats_tests(trailers.bats)
 if(TARGET XrdClHttpObj)
   add_bats_tests(dav.bats)
   add_bats_tests(errors.bats)
+  add_bats_tests(exit.bats)
 
   find_package(CURL REQUIRED)
   add_executable(xrdhttp-stress HttpStress.cc)
