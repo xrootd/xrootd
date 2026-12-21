@@ -24,9 +24,11 @@
 #include <gtest/gtest.h>
 
 #include <netinet/in.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -62,22 +64,31 @@ public:
       return false;
     port = ntohs(sa.sin_port);
 
-    // A large receive buffer, so that no datagram is lost, and a short
-    // timeout, so that Drain() stops when no more datagrams arrive.
+    // A large receive buffer, so that no datagram is lost. Some systems
+    // limit the size or do not have the option, thus ignore an error.
     int rcvbuf = 4 * 1024 * 1024;
-    setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
-    timeval tv = {0, 200 * 1000};
-    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+    (void)setsockopt(fd, SOL_SOCKET, SO_RCVBUF, &rcvbuf, sizeof(rcvbuf));
     return true;
   }
 
-  // Read all datagrams that arrived
+  // Read all datagrams that arrived. Drain() stops when no datagram arrives
+  // for 200 ms. poll() gives the timeout, because some systems do not have
+  // the socket option SO_RCVTIMEO.
   std::vector<std::string> Drain()
   {
     std::vector<std::string> out;
     std::vector<char> buff(65536);
+    pollfd pfd = {fd, POLLIN, 0};
     for (;;) {
-      ssize_t n = recv(fd, buff.data(), buff.size(), 0);
+      // A signal does not end the wait, only the timeout does
+      int rc = poll(&pfd, 1, 200);
+      if (rc < 0 && errno == EINTR)
+        continue;
+      if (rc <= 0)
+        break;
+      ssize_t n = recv(fd, buff.data(), buff.size(), MSG_DONTWAIT);
+      if (n < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK))
+        continue;
       if (n <= 0)
         break;
       out.emplace_back(buff.data(), static_cast<size_t>(n));
