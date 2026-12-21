@@ -6,6 +6,113 @@ Release Notes
 =============
 
 -------------
+Version 6.2.3
+-------------
+
++ **New Features**
+  **[XrdClHttp,XrdClS3]** Read the settings of the plug-in files in client.plugins.d (#2787, #2844)
+  **[XrdClS3]** Accept several bucket names, separated by commas or spaces (#2844)
+  **[XrdCl]** Add Env functions for the settings of plug-ins (#2844)
+  **[XrdCl]** Put the plug-in settings of client.conf in the environment (#2787, #2844)
+  **[XrdHttp]** Advertise range requests with Accept-Ranges on the GET of a file (#3064, #3065)
+
++ **Bugfixes**
+  **[Python]** Check the buffer sizes of File.write() and File.fcntl()
+  **[Python]** Do not predict the name of the wheel, and do not set the macOS deployment target (#3066)
+  **[Python]** Do not read a file after a failed stat
+  **[Python]** Let a signal stop a synchronous call or a copy (#2227)
+  **[Server]** Default fstat buffer size to mbuff value
+  **[Server]** Fix undefined behavior in XrdCms, XrdHttp, XrdHttpTpc, XrdNet, XrdOss and XrdPss
+  **[Systemd]** Fix the units of frm_xfrd and frm_purged (#3084)
+  **[XrdAcc]** Reject an id rule before any id definition
+  **[XrdApps]** Make the path of a root:// URL absolute in xrdcp (#3019)
+  **[XrdClHttp]** Do not wait for the threads of the parent in a fork child
+  **[XrdClHttp]** Fix the conversion of microseconds in timeouts (#2844)
+  **[XrdClHttp]** Parse HTTP dates in one place, independently of the locale
+  **[XrdClHttp]** Use the checked queue limit in the workers (#2844)
+  **[XrdClS3]** Build a virtual-host URL with no region (#2844)
+  **[XrdClS3]** Decode keys only if the service encoded them
+  **[XrdClS3]** Do not list the mkdir placeholder
+  **[XrdClS3]** Free the handlers of a failed download
+  **[XrdClS3]** Give the cause of an invalid S3 URL (#2844)
+  **[XrdClS3]** Parse the bucket with no endpoint set
+  **[XrdClS3]** Refuse to remove a directory with entries (#3020)
+  **[XrdClS3]** Trim a string of only spaces without an invalid read
+  **[XrdCl]** Accept '=' in the value of a config line (#2844)
+  **[XrdCl]** Accept a TPC source which requires encryption
+  **[XrdCl]** Check for a cancel during copy opens
+  **[XrdCl]** Check for a response of the expected type
+  **[XrdCl]** Check the sizes of a ZIP central directory (#2207)
+  **[XrdCl]** Do not copy from a null buffer in ToString
+  **[XrdCl]** Do not start the post master under the lock of a file
+  **[XrdCl]** Do not stop the threads of the parent in a fork child
+  **[XrdCl]** Fix StatInfo times with a 32-bit time_t (#3069)
+  **[XrdCl]** Fix a deadlock in the tick of a channel (#3074, #3075)
+  **[XrdCl]** Keep earlier config files in a merge (#2844)
+  **[XrdCl]** Keep the full status of a sync call (#2844)
+  **[XrdCl]** Keep the objects which the threads use until their stop
+  **[XrdCl]** Redact the values of tokens in the log (#2844)
+  **[XrdCl]** Reject an integer setting out of int range (#2844)
+  **[XrdCl]** Start the threads of the sources of xrdcp detached
+  **[XrdCl]** Try the next replica after a failed open in recovery
+  **[XrdCl]** Use pgread only for unencrypted recovered sources
+  **[XrdCl]** Write each line for a TPC server with one call (#3083)
+  **[XrdCms]** Fix the selection of staging servers (#2590)
+  **[XrdCms]** Reject an invalid redirect of the blacklist
+  **[XrdCrypto]** Load the legacy provider for Blowfish
+  **[XrdFfs]** Close the cns file only when its creation succeeds
+  **[XrdFfs]** Remove the fixed path buffer of the dentry cache
+  **[XrdHttpTpc]** Report the URL of the request for the local file
+  **[XrdHttp]** Accept Content-Length > 2 GiB on 32-bit (#3069)
+  **[XrdHttp]** Do not buffer directory listings (#2334, #3077)
+  **[XrdHttp]** Record a failed chunk footer in the monitoring (#3077)
+  **[XrdHttp]** Send CRLF after Content-Type in a multi-range response (#3065)
+  **[XrdNet]** Take the unspecified addresses as local
+  **[XrdOfs]** Accept the parameters of ofs.tpc allow (#3083)
+  **[XrdOfs]** Apply the option require of ofs.tpc (#3083)
+  **[XrdOfs]** Correct the scan types of ofs.tpc (#2539, #3083)
+  **[XrdOfs]** Do not start a TPC program after a cancel, and let only the job thread reap it
+  **[XrdOfs]** Match complete group names in ofs.tpc allow (#3083)
+  **[XrdOfs]** Report the size of a TPC over root://
+  **[XrdOfs]** Require TLS for ofs.tpc require <auth>+
+  **[XrdOssCsi]** Initialize the checksum of the first page
+  **[XrdOuc]** Close the pipe in the parent with efd -2 (#2539, #3083)
+  **[XrdOuc]** Fix the file descriptor handling of XrdOucStream::Exec()
+  **[XrdOuc]** Fix the number of texts in configuration messages
+  **[XrdPosix]** Do not follow a final link in unlink, mkdir, open with O_NOFOLLOW or O_EXCL, and no-follow stat calls (#3081, #3082)
+  **[XrdPosix]** Fix preload functions missing without statx (#3082)
+  **[XrdPosix]** Fix the mapping of empty, long and relative paths, and of URLs (#3082)
+  **[XrdPosix]** Fix writev with failed writes or empty segments, and return the partial count (#3082)
+  **[XrdPosix]** Open a local file by its path, and stat local paths through the C library (#3082)
+  **[XrdPosix]** Pass the mode of open with O_TMPFILE (#3082)
+  **[XrdSec]** Print the client token with its length
+  **[XrdSecgsi]** Refuse a proxy request without a random tag
+  **[XrdSeckrb5]** Fix the expansion of <uid> in the exptkn path
+  **[XrdSecpwd]** Keep the state of the handshake in the server
+  **[XrdSecpwd]** Refuse a user name which is too long
+  **[XrdSsi]** Accept a null environment in the configuration
+  **[XrdSut]** Fix errors of memory and logic in XrdSutPFile and XrdSutPFCache
+  **[XrdXml]** Do not write to the shared empty TiXmlString
+  **[XrdXml]** Return an error for a search after the end of the document
+  **[XrdXrootd]** Bound the path copy of a dirlist with stat
+  **[XrdXrootd]** Do not leak the directory of a dirlist with stat (#3079, #3085)
+  **[XrdXrootd]** Keep the port of each TPC monitor object
+  **[XrdZip]** Keep the ZIP64 extra field in its record
+
++ **Miscellaneous**
+  **[CMake]** Fix typo and skip build when configuration fails
+  **[Docs]** Add openSUSE instructions (#3067)
+  **[Docs]** Do not run dot in batches when generating Doxygen documentation (#3070)
+  **[Docs]** Document the settings of several client plug-ins (#2844)
+  **[Python]** Add tape.py to the dependencies of the wheel
+  **[Server]** Fix warnings of the clang static analyzer
+  **[Tests]** Add tests of plug-in settings, TPC options, XrdPosix, fork, ZIP and Python signals
+  **[Tests]** Fix flaky tests, and skip the tests which hang in libsandbox
+  **[XrdClS3]** List one key for a stat of the bucket root
+  **[XrdCrypto]** Add missing spaces in log messages (#3071)
+  **[XrdHttpS3]** Add a handler for the S3 listing of a bucket, for the tests of XrdClS3
+
+-------------
 Version 6.2.2
 -------------
 
