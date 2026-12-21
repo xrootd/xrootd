@@ -12,7 +12,7 @@ load ../setup/server.bash
 BATS_TEST_TIMEOUT=60
 
 setup_file() {
-    require_fork_handler
+    require_client_fork
 }
 
 setup() {

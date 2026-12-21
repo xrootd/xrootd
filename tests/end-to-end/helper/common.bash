@@ -211,11 +211,12 @@ require_ipv6_socket() {
         skip 'the kernel has no IPv6 sockets'
 }
 
-# Skip the test when a client which forks with the fork handler of XrdCl
-# (XRD_RUNFORKHANDLER=1) hangs. libsandbox.so of the Portage sandbox holds its
-# lock while it calls fork(), and its open() takes the same lock. The handler
-# opens the log file in the child, thus the child waits for the lock forever.
-require_fork_handler() {
+# Skip the test when the child of a client which forks hangs. libsandbox.so of
+# the Portage sandbox holds its lock while it calls fork(), and its open()
+# takes the same lock. The child handler of pthread_atfork() in XrdCl opens the
+# log file again, also with XRD_RUNFORKHANDLER=0, thus the child waits for the
+# lock forever.
+require_client_fork() {
     [[ "${LD_PRELOAD:-}" != *libsandbox.so* ]] ||
         skip 'the fork() of libsandbox.so in LD_PRELOAD blocks open() in a fork handler'
 }

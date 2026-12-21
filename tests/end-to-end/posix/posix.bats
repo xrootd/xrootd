@@ -7,6 +7,11 @@
 
 load ../setup/server.bash
 
+# BATS stops a test and its processes after this time, thus a helper which
+# hangs fails its test
+# shellcheck disable=SC2034 # BATS reads it
+BATS_TEST_TIMEOUT=60
+
 # A library in LD_PRELOAD comes before the libraries of a program, thus its
 # functions hide the ones of XrdPosixPreload, which the helpers link. For
 # example, libsandbox.so of the Portage sandbox sends open() directly to libc.
@@ -357,6 +362,11 @@ make_deep_dir() {
 # open with O_NOFOLLOW, or with O_CREAT and O_EXCL, does not follow a link in
 # the final component, whatever its target; -a calls openat instead of open
 @test "open with O_EXCL of a stale link to a path below a virtual mount point fails and creates no file of the server" {
+    # The open() of libsandbox.so of the Portage sandbox holds its lock, and
+    # calls fstatat() of XrdPosixPreload, which follows the link to the server.
+    # The resolver of the host name then calls fopen(), which takes the lock.
+    [[ "${LD_PRELOAD:-}" != *libsandbox.so* ]] ||
+        skip 'the open() of libsandbox.so calls XrdPosix with its lock, which XrdPosix then needs'
     ln -s /xrootd/new.txt link
     for opt in "" -a; do
         XROOTD_VMP="localhost:$SERVER_PORT:/xrootd/=/" run ! xrdposix-open -x $opt link

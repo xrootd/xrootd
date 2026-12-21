@@ -59,12 +59,12 @@ gtest() {
 }
 
 @test "ThreadingTest.ReadForkTest" {
-    require_fork_handler
+    require_client_fork
     gtest
 }
 
 @test "ThreadingTest.MultiStreamReadForkTest" {
-    require_fork_handler
+    require_client_fork
     gtest
 }
 
@@ -73,7 +73,7 @@ gtest() {
 }
 
 @test "ThreadingTest.ReadForkTestWithTTLTimeout" {
-    require_fork_handler
+    require_client_fork
     gtest
 }
 

@@ -35,6 +35,7 @@ assert_upload_complete() {
 }
 
 @test "the exit of the child of a fork keeps the HTTP files of its parent open" {
+    require_client_fork
     # The threads of the plug-in run only in the parent. Thus, the child must
     # not wait for them at its exit, nor close the upload of its parent.
     SECONDS=0

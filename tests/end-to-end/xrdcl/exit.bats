@@ -34,18 +34,19 @@ assert_closed() {
 }
 
 @test "the exit of the child of a fork keeps the files of its parent open" {
-    require_fork_handler
+    require_client_fork
     run -0 xrdcl-api unclosed "$SERVER_URL/$FILE" fork
     assert_closed "$FILE" 'datadata'
 }
 
 @test "the exit of the child of a fork without the fork handler keeps the files of its parent open" {
+    require_client_fork
     XRD_RUNFORKHANDLER=0 run -0 xrdcl-api unclosed "$SERVER_URL/$FILE" fork
     assert_closed "$FILE" 'datadata'
 }
 
 @test "a child of a fork which runs another program keeps the files of its parent open" {
-    require_fork_handler
+    require_client_fork
     run -0 xrdcl-api unclosed "$SERVER_URL/$FILE" exec
     assert_closed "$FILE" 'datadata'
 }
