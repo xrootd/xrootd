@@ -106,6 +106,7 @@ set(PYXROOTD_SOURCES
   libs/client/glob_funcs.py
   libs/client/py.typed
   libs/client/responses.py
+  libs/client/tape.py
   libs/client/url.py
   libs/client/utils.py
   src/__init__.py)
