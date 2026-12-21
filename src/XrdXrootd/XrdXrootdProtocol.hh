@@ -253,7 +253,8 @@ enum RD_func {RD_chmod = 0, RD_chksum,  RD_dirlist, RD_locate, RD_mkdir,
        int   do_Clone();
        int   do_Close();
        int   do_Dirlist();
-       int   do_DirStat(XrdSfsDirectory *dp, char *pbuff, char *opaque);
+       int   do_DirStat(XrdSfsDirectory *dp, char *pbuff, int pblen,
+                        char *opaque);
        int   do_Endsess();
        int   do_FAttr();
        int   do_gpFile();

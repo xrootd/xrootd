@@ -799,7 +799,7 @@ int XrdXrootdProtocol::do_Dirlist()
 // Check if the caller wants stat information as well
 //
    if (Request.dirlist.options[0] & (kXR_dstat | kXR_dcksm))
-      {rc = do_DirStat(dp, ebuff, opaque);
+      {rc = do_DirStat(dp, ebuff, sizeof(ebuff), opaque);
        dp->close();
        delete dp;
        return rc;
@@ -847,13 +847,13 @@ int XrdXrootdProtocol::do_Dirlist()
 /******************************************************************************/
 
 int XrdXrootdProtocol::do_DirStat(XrdSfsDirectory *dp, char *pbuff,
-                                                       char *opaque)
+                                  int pblen, char *opaque)
 {
    XrdOucErrInfo myError(Link->ID, Monitor.Did, clientPV);
    struct stat Stat;
    char *buff, *dLoc, *algT = 0;
    const char *csData, *dname;
-   int bleft, rc = 0, dlen, cnt = 0, statSz = 160;
+   int bleft, rc = 0, dlen, cnt = 0, pLen = 0, statSz = 160;
    bool manStat;
    struct {char ebuff[8192]; char epad[512];} XB;
 
@@ -876,14 +876,17 @@ int XrdXrootdProtocol::do_DirStat(XrdSfsDirectory *dp, char *pbuff,
    manStat = (dp->autoStat(&Stat) != SFS_OK);
 
 // Construct the path to the directory as we will be asking for stat calls
-// if the interface does not support autostat or returning checksums.
+// if the interface does not support autostat or returning checksums. The
+// buffer must hold the path, a slash and the null byte. When the path does
+// not fit, dLoc stays null and no entry gets a path.
 //
-   if (manStat || algT)
-      {strcpy(pbuff, argp->buff);
-       dlen = strlen(pbuff);
-       if (pbuff[dlen-1] != '/') {pbuff[dlen] = '/'; dlen++;}
-       dLoc = pbuff+dlen;
-      } else dLoc = 0;
+   dLoc = 0;
+   if ((manStat || algT) && (pLen = strlen(argp->buff)) < pblen - 1)
+      {memcpy(pbuff, argp->buff, pLen);
+       if (!pLen || pbuff[pLen-1] != '/') pbuff[pLen++] = '/';
+       pbuff[pLen] = '\0';
+       dLoc = pbuff+pLen;
+      }
 
 // The initial leadin is a "dot" entry to indicate to the client that we
 // support the dstat option (older servers will not do that). It's up to the
@@ -905,9 +908,13 @@ int XrdXrootdProtocol::do_DirStat(XrdSfsDirectory *dp, char *pbuff,
            {dlen = strlen(dname);
             if (dlen > 2 || dname[0] != '.' || (dlen == 2 && dname[1] != '.'))
                {if ((bleft -= (dlen+1)) < 0 || bleft < statSz) break;
-                if (dLoc) strcpy(dLoc, dname);
+                const bool pathOK = dLoc && dlen < pblen - pLen;
+                if (pathOK) memcpy(dLoc, dname, dlen+1);
                 if (manStat)
-                   {rc = osFS->stat(pbuff, &Stat, myError, CRED, opaque);
+                   {if (!pathOK)
+                       return Response.Send(kXR_ArgTooLong,
+                                            "Directory entry path is too long");
+                    rc = osFS->stat(pbuff, &Stat, myError, CRED, opaque);
                     if (rc == SFS_ERROR && myError.getErrInfo() == ENOENT)
                        {dname = 0; continue;}
                     if (rc != SFS_OK)
@@ -918,8 +925,10 @@ int XrdXrootdProtocol::do_DirStat(XrdSfsDirectory *dp, char *pbuff,
                 dlen = StatGen(Stat, buff, sizeof(XB.epad));
                 bleft -= dlen; buff += (dlen-1);
                 if (algT)
-                   {int ec = osFS->chksum(XrdSfsFileSystem::csGet, algT,
-                                          pbuff, myError, CRED, opaque);
+                   {int ec = SFS_ERROR;
+                    if (pathOK)
+                       ec = osFS->chksum(XrdSfsFileSystem::csGet, algT,
+                                         pbuff, myError, CRED, opaque);
                     csData = myError.getErrText();
                     if (ec != SFS_OK || !(*csData) || *csData == '!')
                        csData = "none";
