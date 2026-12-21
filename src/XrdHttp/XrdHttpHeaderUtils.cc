@@ -108,7 +108,7 @@ void XrdHttpHeaderUtils::parseWantReprDigest(const std::string & value, std::map
   }
 }
 
-ssize_t XrdHttpHeaderUtils::parseContentLength(const std::string & value) {
+long long XrdHttpHeaderUtils::parseContentLength(const std::string & value) {
   std::string_view sv{value};
   // parseLine forwards the trailing CRLF (and any preceding spaces/tabs).
   while (!sv.empty() && (sv.back() == '\r' || sv.back() == '\n' ||
@@ -127,11 +127,10 @@ ssize_t XrdHttpHeaderUtils::parseContentLength(const std::string & value) {
   std::string nullTerm{sv};
   errno = 0;
   long long parsed = std::strtoll(nullTerm.c_str(), nullptr, 10);
-  if (errno == ERANGE ||
-      parsed > static_cast<long long>(std::numeric_limits<ssize_t>::max())) {
+  if (errno == ERANGE) {
     return -3;
   }
-  return static_cast<ssize_t>(parsed);
+  return parsed;
 }
 
 int XrdHttpHeaderUtils::parseTransferEncoding(const std::string & value) {

@@ -72,9 +72,9 @@ public:
    *           -1 the value is empty (after trimming trailing CRLF / OWS),
    *           -2 the value contains a non-digit character (sign, garbage,
    *              embedded whitespace),
-   *           -3 the value is numerically too large for an ssize_t.
+   *           -3 the value is numerically too large for a long long.
    */
-  static ssize_t parseContentLength(const std::string & value);
+  static long long parseContentLength(const std::string & value);
 
   /**
    * Parses the value of a 'Transfer-Encoding' HTTP header.
