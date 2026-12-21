@@ -2,6 +2,7 @@ add_unit_tests(
   SOURCES
     XrdClChannelTick.cc
     XrdClEnv.cc
+    XrdClFileSystem.cc
     XrdClJobManager.cc
     XrdClLocalFileHandler.cc
     XrdClPlugInManager.cc
