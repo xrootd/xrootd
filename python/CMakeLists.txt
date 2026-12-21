@@ -31,62 +31,8 @@ endif()
 configure_file(setup.py setup.py)
 file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/VERSION "${XRootD_VERSION_STRING}")
 
-# On macOS, the name of the wheel depends on the deployment target, so we
-# need to set one if it's not already set.
-
-if(APPLE)
-  if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
-    set(CMAKE_OSX_DEPLOYMENT_TARGET ${CMAKE_SYSTEM_VERSION})
-  endif()
-  set(PYXROOTD_ENV ${CMAKE_COMMAND} -E env
-    "MACOSX_DEPLOYMENT_TARGET=${CMAKE_OSX_DEPLOYMENT_TARGET}")
-endif()
-
-# Determine the name of the wheel in advance, so that it can be used as the
-# output of the command which builds it. Ask setup.py for the version in order
-# to keep a single implementation of the conversion to a PEP 440 version, and
-# ask the wheel builder itself for the platform tag.
-
-execute_process(COMMAND ${Python_EXECUTABLE} setup.py --version
-  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
-  OUTPUT_VARIABLE PYXROOTD_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE
-  ERROR_VARIABLE PYXROOTD_ERROR RESULT_VARIABLE PYXROOTD_STATUS)
-
-if(NOT PYXROOTD_STATUS EQUAL 0)
-  message(FATAL_ERROR "Failed to determine version of the Python bindings\n"
-                      "${PYXROOTD_ERROR}")
-endif()
-
-execute_process(COMMAND ${PYXROOTD_ENV} ${Python_EXECUTABLE} -c "
-from setuptools.dist import Distribution
-
-try:
-    from setuptools.command.bdist_wheel import bdist_wheel
-except ImportError:
-    from wheel.bdist_wheel import bdist_wheel
-
-distribution = Distribution({'name': 'xrootd', 'version': '0'})
-distribution.has_ext_modules = lambda: True
-
-command = bdist_wheel(distribution)
-command.ensure_finalized()
-
-print('-'.join(command.get_tag()))
-"
-  OUTPUT_VARIABLE PYXROOTD_TAG OUTPUT_STRIP_TRAILING_WHITESPACE
-  ERROR_VARIABLE PYXROOTD_ERROR RESULT_VARIABLE PYXROOTD_STATUS)
-
-if(NOT PYXROOTD_STATUS EQUAL 0)
-  message(FATAL_ERROR "Failed to determine tag for the Python bindings wheel. "
-                      "Please install setuptools 70.1 or later, or the wheel "
-                      "package.\n${PYXROOTD_ERROR}")
-endif()
-
-set(PYXROOTD_WHEEL
-  ${CMAKE_CURRENT_BINARY_DIR}/dist/xrootd-${PYXROOTD_VERSION}-${PYXROOTD_TAG}.whl)
+set(PYXROOTD_WHEELDIR ${CMAKE_CURRENT_BINARY_DIR}/dist)
 set(PYXROOTD_SITEDIR ${CMAKE_CURRENT_BINARY_DIR}/site-packages)
-
-message(STATUS "Python bindings wheel: ${PYXROOTD_WHEEL}")
 
 # The C++ dependencies of the wheel are tracked via the module built above.
 # The remaining files it packages have to be listed here, though. README.md
@@ -133,32 +79,40 @@ endif()
 # Clear the wheel directory as well, so that it holds exactly one wheel,
 # which allows it to be referred to with a wildcard when building packages.
 # The wheel is then unpacked so that the bindings can be imported from the
-# build directory, both by the tests below and for manual testing. Note that
-# this last step also verifies that the wheel has the predicted name.
+# build directory, both by the tests below and for manual testing.
+#
+# The wheel builder chooses the name of the file, which depends on the version
+# of the bindings, on Python, and on the platform. Let pip find the wheel by the
+# name of the package, so that the name of the file is not needed here. Use
+# --pre to accept release candidates as well, and --isolated to ignore any other
+# location of packages in the configuration of the user.
+
+set(PYXROOTD_REQUIREMENT
+  --isolated --no-deps --no-index --pre --find-links ${PYXROOTD_WHEELDIR} xrootd)
 
 add_custom_command(
-  OUTPUT ${PYXROOTD_WHEEL} ${PYXROOTD_SITEDIR}/pyxrootd/__init__.py
+  OUTPUT ${PYXROOTD_SITEDIR}/pyxrootd/__init__.py
   COMMAND ${CMAKE_COMMAND} -E rm -rf
-          ${CMAKE_CURRENT_BINARY_DIR}/extension ${CMAKE_CURRENT_BINARY_DIR}/dist
+          ${CMAKE_CURRENT_BINARY_DIR}/extension ${PYXROOTD_WHEELDIR}
   COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_BINARY_DIR}/extension
   COMMAND ${CMAKE_COMMAND} -E copy
           $<TARGET_FILE:client> ${CMAKE_CURRENT_BINARY_DIR}/extension
-  COMMAND ${PYXROOTD_ENV} ${Python_EXECUTABLE} -m pip wheel --no-deps --no-index
-          ${PYXROOTD_PIP_OPTIONS} --disable-pip-version-check --wheel-dir ${CMAKE_CURRENT_BINARY_DIR}/dist .
-  COMMAND ${Python_EXECUTABLE} -m pip install --no-deps --no-index --upgrade
-          --disable-pip-version-check --target ${PYXROOTD_SITEDIR} ${PYXROOTD_WHEEL}
+  COMMAND ${Python_EXECUTABLE} -m pip wheel --no-deps --no-index
+          ${PYXROOTD_PIP_OPTIONS} --disable-pip-version-check --wheel-dir ${PYXROOTD_WHEELDIR} .
+  COMMAND ${Python_EXECUTABLE} -m pip install --upgrade --disable-pip-version-check
+          --target ${PYXROOTD_SITEDIR} ${PYXROOTD_REQUIREMENT}
   DEPENDS client $<TARGET_FILE:client> ${PYXROOTD_SOURCES}
           ${CMAKE_CURRENT_BINARY_DIR}/setup.py
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}
   COMMENT "Building Python bindings wheel")
 
-add_custom_target(PyXRootD ALL DEPENDS ${PYXROOTD_WHEEL})
+add_custom_target(PyXRootD ALL DEPENDS ${PYXROOTD_SITEDIR}/pyxrootd/__init__.py)
 
 # None of what pip leaves behind in the build directory is known to CMake.
 
 set_property(DIRECTORY APPEND PROPERTY ADDITIONAL_CLEAN_FILES
   ${CMAKE_CURRENT_BINARY_DIR}/build
-  ${CMAKE_CURRENT_BINARY_DIR}/dist
+  ${PYXROOTD_WHEELDIR}
   ${CMAKE_CURRENT_BINARY_DIR}/extension
   ${CMAKE_CURRENT_BINARY_DIR}/xrootd.egg-info
   ${PYXROOTD_SITEDIR})
@@ -169,18 +123,13 @@ if(INSTALL_PYTHON_BINDINGS)
   set(PIP_OPTIONS "" CACHE STRING "Install options for pip")
 
   install(CODE "
-    if(NOT EXISTS \"${PYXROOTD_WHEEL}\")
-      message(FATAL_ERROR \"Python bindings wheel not found: ${PYXROOTD_WHEEL}\n\"
-                          \"Please build the project before installing it.\")
-    endif()
-
     # Note: without --ignore-installed, pip skips installing a wheel whose
     # version matches an already installed distribution, and would silently
     # install nothing here since the environment cannot be changed anyway.
 
     execute_process(COMMAND ${Python_EXECUTABLE} -m pip install ${PIP_OPTIONS}
-      --no-deps --ignore-installed
-      --prefix \$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX} ${PYXROOTD_WHEEL}
+      --ignore-installed --prefix \$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}
+      ${PYXROOTD_REQUIREMENT}
       RESULT_VARIABLE INSTALL_STATUS COMMAND_ECHO STDOUT)
     if(NOT INSTALL_STATUS EQUAL 0)
       message(FATAL_ERROR \"Failed to install Python bindings\")
