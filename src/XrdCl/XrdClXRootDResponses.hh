@@ -555,12 +555,15 @@ namespace XrdCl
 
       static inline std::string TimeToString( uint64_t time )
       {
-        char ts[256];
-        time_t modTime = time;
+        // The server sends a signed time, a time before 1970 is negative
+        const int64_t seconds = static_cast<int64_t>( time );
+        // A 32-bit time_t cannot hold all times, and gmtime_r() fails for a
+        // time whose year does not fit in an int. Print the seconds then.
+        const time_t modTime = static_cast<time_t>( seconds );
         tm t;
-        // gmtime_r() fails for a time whose year does not fit in an int
-        if( !gmtime_r( &modTime, &t ) )
-          return std::to_string( time );
+        if( modTime != seconds || !gmtime_r( &modTime, &t ) )
+          return std::to_string( seconds );
+        char ts[256];
         strftime( ts, sizeof( ts ), "%F %T", &t );
         return ts;
       }
