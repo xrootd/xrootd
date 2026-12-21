@@ -40,4 +40,6 @@ target_link_libraries(checkclose ${CMAKE_DL_LIBS})
 if(BUILD_SCITOKENS AND HAVE_SCITOKEN_CONFIG_SET_STR)
   add_bats_tests(curl.bats PROPERTIES
     ENVIRONMENT "CHECKCLOSE=$<TARGET_FILE:checkclose>")
+  set_property(TEST end-to-end.tpc.http.curl APPEND PROPERTY
+    RESOURCE_LOCK "${PMARK_PEER_LOCK}")
 endif()
