@@ -17,4 +17,12 @@ add_bats_tests(ossstats.bats PROPERTIES TIMEOUT 600 LABELS slow)
 add_bats_tests(purge.bats PROPERTIES TIMEOUT 600 LABELS slow)
 
 add_bats_tests(restart.bats)
+
+# A preload library which slows down the stat of directory entries named
+# slow-*, for scan.bats
+add_library(slowscan SHARED slowscan.cc)
+target_link_libraries(slowscan ${CMAKE_DL_LIBS})
+add_bats_tests(scan.bats PROPERTIES
+  ENVIRONMENT "SLOWSCAN=$<TARGET_FILE:slowscan>")
+
 add_bats_tests(spaces.bats)
