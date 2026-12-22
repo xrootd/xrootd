@@ -6,8 +6,11 @@ add_bats_tests(deny-local.bats)
 add_bats_tests(redirector.bats)
 add_bats_tests(export-boundary.bats)
 add_bats_tests(https.bats)
+add_bats_tests(overwrite.bats)
 add_bats_tests(plain.bats)
 add_bats_tests(protocol.bats)
+add_bats_tests(same-file.bats)
+add_bats_tests(same-file-cluster.bats)
 add_bats_tests(timeout.bats)
 
 # The progress bar is printed only to a terminal, which script(1) provides
