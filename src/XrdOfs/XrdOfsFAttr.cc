@@ -252,7 +252,7 @@ int XrdOfs::FAttr(XrdSfsFACtl        *faReq,
       {int luFlag           = faTab[faCtl.rqst].fArg;
        Access_Operation aOP = faTab[faCtl.rqst].aop;
 
-       AUTHORIZE(client, 0, aOP, accType ,faCtl.path, einfo);
+       AUTHORIZE(client, &FAttr_Env, aOP, accType ,faCtl.path, einfo);
 
        if (Finder && Finder->isRemote()
        &&  (rc = Finder->Locate(einfo, faCtl.path, luFlag, &FAttr_Env)))
