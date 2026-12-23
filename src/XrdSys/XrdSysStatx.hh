@@ -40,10 +40,10 @@
 typedef struct statx XrdSysStatx;
 #define HAVE_STATX 1
 #else
-struct XrdSysStatx
+typedef struct XrdSysStatx
 {uint32_t stx_mask;
   struct stat statx;
-};
+} XrdSysStatx;
 
 #define STATX_BASIC_STATS 0x0000003f
 #define STATX_ALL         0x0000013f
