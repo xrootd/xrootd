@@ -88,9 +88,11 @@
 #define readv(a,b,c)     XrdPosix_Readv(a,b,c)
 
 #define readdir(a)       XrdPosix_Readdir(a)
+#undef readdir64
 #define readdir64(a)     XrdPosix_Readdir64(a)
 
 #define readdir_r(a,b,c)   XrdPosix_Readdir_r(a,b,c)
+#undef readdir64_r
 #define readdir64_r(a,b,c) XrdPosix_Readdir64_r(a,b,c)
 
 #define rename(a,b)      XrdPosix_Rename(a,b)
