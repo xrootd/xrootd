@@ -37,6 +37,10 @@
 class XrdNetAddrInfo;
 class XrdSecEntity;
 
+// This is the interface for flow marking: UDP fireflies describe the network
+// flow of a transfer. The names with PMark and the directive pmark are older
+// than this term. They stay, as plugins and configurations use them.
+
 class XrdNetPMark
 {
 public:

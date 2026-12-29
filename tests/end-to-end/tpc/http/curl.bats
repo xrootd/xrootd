@@ -192,12 +192,12 @@ server_checksum() {
     assert_output 500
 }
 
-@test "an HTTP pull copy to the server with packet marking writes the content of the source" {
+@test "an HTTP pull copy to the server with flow marking writes the content of the source" {
     copy pull "$SRC_HTTPS$F" "$PMARK_HTTPS$F" -H 'scitag: 0'
     run -0 cmp "$SRC_DATA$F" "$PMARK_DATA$F"
 }
 
-@test "the server with packet marking runs with libcheckclose" {
+@test "the server with flow marking runs with libcheckclose" {
     [[ -r /proc/self/maps ]] || skip 'no /proc'
     run -0 grep -q libcheckclose "/proc/$(<"$BATS_FILE_TMPDIR/pmark/xrootd.pid")/maps"
 }

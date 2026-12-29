@@ -385,7 +385,7 @@ int XrdXrootdProtocol::do_Bind()
    clientPV = pp->clientPV;
    XrdLinkCtl::RegisterCloseRequestCb(Link, this, &CloseRequestCb, (void*)this);
 
-// Check if we need to enable packet marking for this stream
+// Check if we need to enable flow marking for this stream
 //
    if (PMark)
       {pMarks = pp->getPMarks(true);

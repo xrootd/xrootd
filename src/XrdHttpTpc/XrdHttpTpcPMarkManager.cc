@@ -36,14 +36,14 @@ PMarkManager::PMarkManager(XrdHttpExtReq & req, TPC::TpcType tpcType) : mPmark(r
 
 void PMarkManager::addFd(int fd, const struct sockaddr * sockP) {
   if(isEnabled() && mTransferWillStart) {
-    // The transfer will start and the packet marking has been configured, this socket must be registered for future packet marking
+    // The transfer will start and the flow marking has been configured, this socket must be registered for future flow marking
     mSocketInfos.emplace(fd, sockP);
   }
 }
 
 bool PMarkManager::connect(int fd, const struct sockaddr *sockP, size_t sockPLen, uint32_t timeout_sec, std::stringstream &err) {
   if(isEnabled()) {
-    // We only connect if the packet marking is enabled
+    // We only connect if the flow marking is enabled
     bool couldConnect = XrdNetUtils::ConnectWithTimeout(fd,sockP,sockPLen,timeout_sec,err);
     if(couldConnect) {
       addFd(fd,sockP);
@@ -99,7 +99,7 @@ void PMarkManager::beginPMarks() {
     SocketInfo & sockInfo = mSocketInfos.front();
     auto pmark = mPmark->Begin(*sockInfo.client.addrInfo, *(pmarkHandleItor->second), nullptr);
     if (!pmark) {
-      // The packet marking handle could not be created from the first handle, let's retry next time
+      // The flow marking handle could not be created from the first handle, let's retry next time
       break;
     }
 

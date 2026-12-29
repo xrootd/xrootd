@@ -113,7 +113,7 @@ verb(req->requestverb), headers(req->allheaders) {
     trim(clientgroups);
   }
 
-  // Get the packet marking handle and the client scitag from the XrdHttp layer
+  // Get the flow marking handle and the client scitag from the XrdHttp layer
   pmark = prot->pmarkHandle;
   mSciTag = req->mScitag;
   mReprDigest = req->m_repr_digest;

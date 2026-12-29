@@ -36,16 +36,16 @@ namespace TPC {
 }
 
 /**
- * This class will manage packet marking handles for TPC transfers
+ * This class will manage flow marking handles for TPC transfers
  *
  * Each time a socket will be opened by curl (via the opensocket_callback), the manager
  * will do the connection and register the related information to the socket.
  *
- * Once the transfer will start we will start the packet marking by creating XrdNetPMark::Handle
+ * Once the transfer will start we will start the flow marking by creating XrdNetPMark::Handle
  * objects from the socket information previously registered.
  *
- * In the case of multi-stream HTTP TPC transfers, a packet marking handle will be created for each stream.
- * The first one will be created as a basic one. The other will be created using the first packet marking handle as a basis.
+ * In the case of multi-stream HTTP TPC transfers, a flow marking handle will be created for each stream.
+ * The first one will be created as a basic one. The other will be created using the first flow marking handle as a basis.
  */
 namespace XrdHttpTpc
 {
@@ -70,7 +70,7 @@ public:
 
   /**
    * Will connect the socket attached to the file descriptor within a certain timeout and add the file descriptor to the.
-   * packet marking manager so packet marking can be done achieved later on
+   * flow marking manager so flow marking can be done achieved later on
    * If pmark is not enabled, this function will just return true without trying to connect (libcurl will
    * perform the connection). False will be returned in case the connection could not be done and
    * the file descritor will be closed.
@@ -85,7 +85,7 @@ public:
   bool connect(int fd, const struct sockaddr * sockP, size_t sockPLen, uint32_t timeout_sec, std::stringstream & err);
 
   /**
-   * @return true if packet marking can happen i.e the packet marking is enabled in
+   * @return true if flow marking can happen i.e the flow marking is enabled in
    * the configuration and a scitag was provided by the user.
    */
   bool isEnabled() const;
@@ -98,7 +98,7 @@ public:
   void startTransfer();
 
   /**
-   * Creates the different packet marking handles allowing to mark the transfer packets
+   * Creates the different flow marking handles that mark the flows of the transfer
    *
    * Call this after the curl_multi_perform() has been called.
    */
@@ -115,7 +115,7 @@ public:
   virtual ~PMarkManager() = default;
 private:
   /**
-  * Add the connected socket information that will be used for packet marking to this manager class
+  * Add the connected socket information that will be used for flow marking to this manager class
   * Note: these info will only be added if startTransfer(...) has been called. It allows
   * to ensure that the connection will be related to the data transfers and not for anything else. We only want
   * to mark the traffic of the transfers.
@@ -124,11 +124,11 @@ private:
   */
   void addFd(int fd, const struct sockaddr * sockP);
 
-  // The queue of socket information from which we will create the packet marking handles
+  // The queue of socket information from which we will create the flow marking handles
   std::queue<SocketInfo> mSocketInfos;
-  // The map of socket FD and packet marking handles
+  // The map of socket FD and flow marking handles
   std::map<int,std::unique_ptr<XrdNetPMark::Handle>> mPmarkHandles;
-  // The instance of the packet marking functionality
+  // The instance of the flow marking functionality
   XrdNetPMark * mPmark;
   // The XrdHttpTPC request information
   XrdHttpExtReq & mReq;

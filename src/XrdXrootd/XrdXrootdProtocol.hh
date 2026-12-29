@@ -414,7 +414,7 @@ static XrdXrootdFileLock    *Locker;    // File lock handler
 static XrdScheduler         *Sched;     // System scheduler
 static XrdBuffManager       *BPool;     // Buffer manager
 static XrdSysError          &eDest;     // Error message handler
-static XrdNetPMark          *PMark;     // Packet marking API
+static XrdNetPMark          *PMark;     // Flow marking API
 static XrdXrootdRedirPI     *RedirPI;   // Redirect plugin
 static const char           *myInst;
 static const char           *TraceID;

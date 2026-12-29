@@ -520,7 +520,7 @@ protected:
   /// The list of checksums that were configured via the xrd.cksum parameter on the server config file
   static char * xrd_cslist;
 
-  /// Packet marking handler pointer (assigned from the environment during the Config() call)
+  /// Flow marking handler pointer (assigned from the environment during the Config() call)
   static XrdNetPMark * pmarkHandle;
 
   /// If set to true, the HTTP TPC transfers will forward the credentials to redirected hosts

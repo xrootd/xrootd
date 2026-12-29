@@ -443,7 +443,7 @@ XrdNetPMark *XrdNetPMarkCfg::Config(XrdSysError *eLog, XrdScheduler *sched,
                           " domain check restricted to IP address type!");
       }
 
-// Finally, we are done. Return the packet markling stub.
+// Finally, we are done. Return the flow marking stub.
 //
    return new XrdNetPMarkCfg;
 }
@@ -526,10 +526,10 @@ bool XrdNetPMarkCfg::ConfigDefs()
       {useDefs = false; useFFly = false;
        if (useSTag)
           {eDest->Say("Config warning: No experiments referenced; "
-                      "packet marking restricted to scitagged url's!");
+                      "flow marking restricted to scitagged url's!");
           } else {
            eDest->Say("Config warning: No experiments referenced and scitags "
-                      "not enabled; packet marking has been disabled!");
+                      "not enabled; flow marking has been disabled!");
            useFFly = false;
           }
       } else if (!aOK)
@@ -831,7 +831,7 @@ bool XrdNetPMarkCfg::getCodes(XrdSecEntity &client, const char *path,
 //
    if (useSTag && cgi && XrdNetPMark::getEA(cgi, ecode, acode)) return true;
 
-// If we can use the definitions (i.e. in error) return w/o packet marking
+// If we can use the definitions (i.e. in error) return w/o flow marking
 //
    if (!useDefs) return false;
 
@@ -856,7 +856,7 @@ bool XrdNetPMarkCfg::getCodes(XrdSecEntity &client, const char *path,
 //
    if (!expP && expDflt) expP = expDflt;
 
-// If we still have no experiment then fail. We cannot packet mark.
+// If we still have no experiment then fail. We cannot mark the flow.
 //
    if (!expP) return false;
    ecode = expP->Code;

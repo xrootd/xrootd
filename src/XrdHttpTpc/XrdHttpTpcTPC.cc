@@ -126,7 +126,7 @@ int TPCHandler::sockopt_callback(void *clientp, curl_socket_t curlfd, curlsockty
   TPCLogRecord * rec = (TPCLogRecord *)clientp;
   if (purpose == CURLSOCKTYPE_IPCXN && rec && rec->pmarkManager.isEnabled()) {
       // We will not reach this callback if the corresponding socket could not have been connected
-      // the socket is already connected only if the packet marking is enabled
+      // the socket is already connected only if the flow marking is enabled
       return CURL_SOCKOPT_ALREADY_CONNECTED;
   }
   return CURL_SOCKOPT_OK;
@@ -908,7 +908,7 @@ int TPCHandler::RunCurlWithUpdates(CURL *curl, XrdHttpExtReq &req, State &state,
             }
             last_marker = now;
         }
-        // The transfer will start after this point, notify the packet marking manager
+        // The transfer will start after this point, notify the flow marking manager
         rec.pmarkManager.startTransfer();
         mres = curl_multi_perform(multi_handle, &running_handles);
         if (mres == CURLM_CALL_MULTI_PERFORM) {
