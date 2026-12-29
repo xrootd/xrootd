@@ -10,7 +10,6 @@
 #include <unistd.h>
 
 #include <set>
-#include <sstream>
 #include <string>
 #include <vector>
 
@@ -85,13 +84,12 @@ using Ports = std::vector<int>;
 class PMarkManagerTest : public testing::Test
 {
 protected:
-  // Connect a socket the way the socket callback of libcurl does
+  // Register a socket as the callback of libcurl does, then connect it
   int Connect(PMarkManager &manager, Listener &server)
   {
     int fd = socket(AF_INET, SOCK_STREAM, 0);
-    std::stringstream err;
-    EXPECT_TRUE(manager.connect(fd, server.Addr(), sizeof(sockaddr_in), 5, err))
-      << err.str();
+    manager.addFd(fd, server.Addr());
+    EXPECT_EQ(0, connect(fd, server.Addr(), sizeof(sockaddr_in)));
     return fd;
   }
 
@@ -169,4 +167,21 @@ TEST_F(PMarkManagerTest, MarksNothingWithoutATag)
   manager.startTransfer();
   manager.beginPMarks();
   EXPECT_EQ(Ports{}, pmark.begun);
+}
+
+TEST_F(PMarkManagerTest, WaitsUntilTheSocketIsConnected)
+{
+  PMarkManager manager(&pmark, 144, "/file", TPC::TpcType::Pull);
+  manager.startTransfer();
+  int slow = socket(AF_INET, SOCK_STREAM, 0);
+  manager.addFd(slow, one.Addr());
+  int fast = Connect(manager, two);
+  manager.beginPMarks();
+  EXPECT_EQ(Ports{two.Port()}, pmark.tried);
+
+  ASSERT_EQ(0, connect(slow, one.Addr(), sizeof(sockaddr_in)));
+  manager.beginPMarks();
+  EXPECT_EQ(Ports({two.Port(), one.Port()}), pmark.begun);
+  Close(manager, slow);
+  Close(manager, fast);
 }

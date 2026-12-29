@@ -48,6 +48,8 @@ setup_file() {
         start_server src http.cfg http-tpc.cfg pmark.cfg
         export FIREFLY_PORT=$DSTFLY_PORT
         start_server dst http.cfg http-tpc.cfg pmark.cfg
+        printf 'tpc.fixed_route true\n' > "$BATS_FILE_TMPDIR/route.cfg"
+        start_server route http.cfg http-tpc.cfg pmark.cfg "$BATS_FILE_TMPDIR/route.cfg"
         export FIREFLY_PORT=$saved
         cp "$REF" "$SRC_DATA/ref.dat"
     fi
@@ -91,6 +93,13 @@ teardown_file() {
 setup() {
     cd "$BATS_TEST_TMPDIR"
     OFF=$(firefly_offset "$FIREFLY_RECORDS")
+}
+
+teardown() {
+    # The source of the test with an address that does not answer
+    if [[ -n "${HELPER_PID:-}" ]]; then
+        kill "$HELPER_PID" 2>/dev/null || true
+    fi
 }
 
 # http_copy <source path> <dest path> [curl argument...]
@@ -244,6 +253,51 @@ http_push() {
     firefly_check "$DSTFLY_RECORDS" "$dst_off" 2 16 1 sent "$SIZE" \
         --src-port "$SRC_PORT" --socket --application http-put
     firefly_unchanged "$SRCFLY_RECORDS" "$src_off"
+}
+
+@test "a marked pull uses the fixed route" {
+    # tpc.fixed_route: the pull leaves from the address of the COPY request
+    local off dest="/t${BATS_TEST_NUMBER}.dat"
+
+    require_plugin libXrdHttpTPC
+    [[ "$(uname)" == Linux ]] || skip "127.0.0.2 is not configured"
+    off=$(firefly_offset "$DSTFLY_RECORDS")
+    run -0 curl --silent --show-error -X COPY -H 'SciTag: 144' \
+        -H "Source: http://127.0.0.1:${SRC_PORT}/ref.dat" \
+        "http://127.0.0.2:${ROUTE_PORT}${dest}"
+    assert_output --partial 'success'
+    run -0 cmp "$REF" "$ROUTE_DATA$dest"
+    firefly_check "$DSTFLY_RECORDS" "$off" 2 16 1 sent "$SIZE" \
+        --src-port "$SRC_PORT" --dst-ip 127.0.0.2 --socket --application http-put
+}
+
+@test "a marked pull uses the next address when one does not answer" {
+    # The source has a port on ::1 that drops new connections, as its queue is
+    # full, and serves the file on 127.0.0.1. A pull has to try both addresses
+    # soon, and not to wait for the connect timeout of a minute.
+    local off port status=0 dest="/t${BATS_TEST_NUMBER}.dat"
+
+    require_plugin libXrdHttpTPC
+    [[ "$(uname)" == Linux ]] || skip "a full queue drops connections only on Linux"
+    python3 "$BATS_TEST_DIRNAME/half-dead-source.py" "$BATS_FILE_TMPDIR" port 3>&- 4>&- &
+    HELPER_PID=$!
+    for _ in {1..100}; do
+        [[ -s port ]] && break
+        sleep 0.05
+    done
+    port=$(<port)
+    if [[ "$port" == none ]]; then
+        skip "the host has no ::1"
+    fi
+    off=$(firefly_offset "$DSTFLY_RECORDS")
+    curl --silent --show-error --max-time 20 -o body.txt -X COPY \
+        -H 'SciTag: 144' -H "Source: http://localhost:${port}/ref.dat" \
+        "http://127.0.0.1:${DST_PORT}${dest}" || status=$?
+    [[ "$status" == 0 ]]
+    run -0 grep '^success' body.txt
+    run -0 cmp "$REF" "$DST_DATA$dest"
+    firefly_check "$DSTFLY_RECORDS" "$off" 2 16 1 sent "$SIZE" \
+        --src-port "$port" --socket --application http-put
 }
 
 @test "a push with SciTag 144 is marked by the source server" {

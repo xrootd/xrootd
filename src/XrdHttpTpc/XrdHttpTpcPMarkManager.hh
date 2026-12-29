@@ -38,7 +38,7 @@ namespace TPC {
  * This class will manage flow marking handles for TPC transfers
  *
  * Each time a socket will be opened by curl (via the opensocket_callback), the manager
- * will do the connection and register the related information to the socket.
+ * will register the socket. libcurl does the connection, so a marked transfer connects like any other.
  *
  * Once the transfer will start we will start the flow marking by creating XrdNetPMark::Handle
  * objects from the socket information previously registered.
@@ -73,22 +73,6 @@ public:
   PMarkManager(XrdNetPMark *pmark, int sciTag, const std::string &resource, const TPC::TpcType type);
 
   /**
-   * Will connect the socket attached to the file descriptor within a certain timeout and add the file descriptor to the.
-   * flow marking manager so flow marking can be done achieved later on
-   * If pmark is not enabled, this function will just return true without trying to connect (libcurl will
-   * perform the connection). False will be returned in case the connection could not be done and
-   * the file descritor will be closed.
-   *
-   * @param fd the fd associated to the socket
-   * @param sockP the connection information
-   * @param sockPLen the length of the connection information
-   * @param timeout_sec the timeout after which the connection is considered failed
-   * @param err the error stream allowing to understand from where the issue comes from
-   * @return true if the connection could be established or if pmark is disabled, false otherwise
-   */
-  bool connect(int fd, const struct sockaddr * sockP, size_t sockPLen, uint32_t timeout_sec, std::stringstream & err);
-
-  /**
    * @return true if flow marking can happen i.e the flow marking is enabled in
    * the configuration and a scitag was provided by the user.
    */
@@ -102,11 +86,20 @@ public:
   void startTransfer();
 
   /**
-   * Creates a flow marking handle for each socket that was registered since the last call.
+   * Registers a socket which libcurl is about to connect. This does nothing before
+   * startTransfer() was called: we only want to mark the traffic of the transfer, and
+   * not for example the HEAD request before it.
+   * @param fd the socket file descriptor
+   * @param sockP the address of the peer
+   */
+  void addFd(int fd, const struct sockaddr * sockP);
+
+  /**
+   * Creates a flow marking handle for each registered socket that is connected by now.
    * A socket that cannot be marked, for example because its peer is not in the
    * configured domain, is skipped and does not affect the others.
    *
-   * Call this after the curl_multi_perform() has been called.
+   * Call this each time after curl_multi_perform() has been called.
    */
   void beginPMarks();
 
@@ -120,16 +113,6 @@ public:
 
   virtual ~PMarkManager() = default;
 private:
-  /**
-  * Add the connected socket information that will be used for flow marking to this manager class
-  * Note: these info will only be added if startTransfer(...) has been called. It allows
-  * to ensure that the connection will be related to the data transfers and not for anything else. We only want
-  * to mark the traffic of the transfers.
-  * @param fd the socket file descriptor
-  * @param sockP the structure describing the address of the socket
-  */
-  void addFd(int fd, const struct sockaddr * sockP);
-
   // The sockets that wait for a flow marking handle, by their FD
   std::map<int, SocketInfo> mPendingSockets;
   // The map of socket FD and flow marking handles

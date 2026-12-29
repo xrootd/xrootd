@@ -20,9 +20,9 @@
 //------------------------------------------------------------------------------
 
 
-#include <sstream>
+#include <cerrno>
+#include <sys/socket.h>
 #include "XrdHttpTpcPMarkManager.hh"
-#include "XrdNet/XrdNetUtils.hh"
 #include "XrdHttpTpc/XrdHttpTpcTPC.hh"
 
 namespace XrdHttpTpc
@@ -40,21 +40,6 @@ void PMarkManager::addFd(int fd, const struct sockaddr * sockP) {
     // The transfer will start and the flow marking has been configured, this socket must be registered for future flow marking
     mPendingSockets.try_emplace(fd, fd, sockP);
   }
-}
-
-bool PMarkManager::connect(int fd, const struct sockaddr *sockP, size_t sockPLen, uint32_t timeout_sec, std::stringstream &err) {
-  if(isEnabled()) {
-    // We only connect if the flow marking is enabled
-    bool couldConnect = XrdNetUtils::ConnectWithTimeout(fd,sockP,sockPLen,timeout_sec,err);
-    if(couldConnect) {
-      addFd(fd,sockP);
-    } else {
-      // in this case the ConnectWithTimeout function has closed fd
-      return false;
-    }
-  }
-  // If pmark is not enabled, we leave libcurl doing the connection
-  return true;
 }
 
 bool PMarkManager::isEnabled() const {
@@ -84,16 +69,24 @@ void PMarkManager::beginPMarks() {
   const std::string cgi = "scitag.flow=" + std::to_string(mSciTag) + "&pmark.appname="
                         + (mTpcType == TPC::TpcType::Pull ? "http-put" : "http-get");
 
-  // Try each socket once and on its own. Begin() decides with the peer and the
+  // Try each connected socket once and on its own. Begin() decides with the peer and the
   // configuration, which can differ between sockets, but not between two calls
   // for the same one.
-  for(auto & [fd, sockInfo] : mPendingSockets) {
+  for(auto it = mPendingSockets.begin(); it != mPendingSockets.end();) {
+    auto & [fd, sockInfo] = *it;
+    // libcurl connects the socket and may still be busy with that
+    struct sockaddr_storage peer;
+    socklen_t peerLen = sizeof(peer);
+    if(getpeername(fd, reinterpret_cast<struct sockaddr *>(&peer), &peerLen) && errno == ENOTCONN) {
+      ++it;
+      continue;
+    }
     std::unique_ptr<XrdNetPMark::Handle> handle(mPmark->Begin(sockInfo.client, mResource.c_str(), cgi.c_str(), "http-tpc"));
     if(handle) {
       mPmarkHandles[fd] = std::move(handle);
     }
+    it = mPendingSockets.erase(it);
   }
-  mPendingSockets.clear();
 }
 
 void PMarkManager::endPmark(int fd) {
