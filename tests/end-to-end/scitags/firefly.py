@@ -3,6 +3,7 @@ import argparse
 import json
 import re
 import sys
+from datetime import datetime
 
 HEADER = re.compile(r"^<134>1 - \S+ xrootd - firefly-json - (\{.*)$")
 
@@ -30,6 +31,11 @@ def read_events(path, offset):
         except json.JSONDecodeError as exc:
             raise FireflyError(f"firefly JSON ({exc}): {line}") from exc
     return events
+
+
+def parse_time(text):
+    """Python 3.6 has no fromisoformat, and its %z takes no colon."""
+    return datetime.strptime(text, "%Y-%m-%dT%H:%M:%S.%f+00:00")
 
 
 def parse(event):
@@ -147,10 +153,18 @@ def check(args):
             problems.append(f"{place}: application {got}, expected {args.application}")
         if not end["end"]:
             problems.append(f"{place}: end datagram has no end-time")
+        elif args.max_seconds is not None:
+            took = (parse_time(end["end"])
+                    - parse_time(end["start"])).total_seconds()
+            if not 0 <= took <= args.max_seconds:
+                problems.append(
+                    f"{place}: the flow took {took} s, "
+                    f"expected at most {args.max_seconds}"
+                )
         before = start[args.direction]
         after = end[args.direction]
-        # Byte checks need SockStats. That is Linux TCP_INFO only; elsewhere
-        # the counters are always zero. Metadata above still runs.
+        # The bytes of a socket need SockStats. That is Linux TCP_INFO only;
+        # elsewhere these counters are always zero. Metadata above still runs.
         if not args.usage:
             continue
         if before == 0 and after == 0:
@@ -172,6 +186,12 @@ def check(args):
                 f"from {before} to {after}"
             )
         measured.append(after if args.sum else delta)
+        # The server counts the file data of the flow, not the socket.
+        if args.exact and (before != 0 or after != args.minimum):
+            problems.append(
+                f"{place}: usage.{args.direction} went from {before} to "
+                f"{after}, expected 0 to exactly {args.minimum}"
+            )
         if not args.sum and before < args.minimum and after < args.minimum:
             problems.append(
                 f"{place}: usage.{args.direction} end {after} "
@@ -231,8 +251,12 @@ def main():
     check_p.add_argument("--dst-ip")
     check_p.add_argument("--select", action="store_true")
     check_p.add_argument("--sum", action="store_true")
+    check_p.add_argument("--exact", action="store_true")
+    check_p.add_argument("--max-seconds", type=float)
     check_p.add_argument("--usage", action="store_true",
-                         help="check socket byte counters (Linux TCP_INFO)")
+                         help="check the byte counters")
+    check_p.add_argument("--socket", action="store_true",
+                         help="the counters are those of the socket, see firefly_check")
 
     end_p = sub.add_parser("endpoint")
     end_p.add_argument("records")

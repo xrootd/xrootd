@@ -9,6 +9,7 @@ add_unit_tests(
   SOURCES
     XrdXrootdFileStats.cc
     XrdXrootdMonitor.cc
+    XrdXrootdPMarks.cc
     XrdXrootdRedirHelper.cc
   LIBRARIES
     XrdServer

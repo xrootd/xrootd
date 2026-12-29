@@ -36,6 +36,7 @@
 #include "XProtocol/XPtypes.hh"
 #include "XrdSys/XrdSysPthread.hh"
 #include "XrdXrootd/XrdXrootdFileStats.hh"
+#include "XrdXrootd/XrdXrootdPMarks.hh"
 
 /******************************************************************************/
 /*                       X r d X r o o t d F i l e H P                        */
@@ -120,6 +121,17 @@ XrdXrootdFileHP   *fhProc;       // File handle processor (set at close time)
 const char        *ID;           // File user
 
 XrdXrootdFileStats Stats;        // File access statistics
+
+XrdXrootdPMarks::FlowP pmFlow;   // The marked flow, nil if not marked
+
+// Count file data that a path of the session received from or sent to the
+// client. Call it before the send, as the client can react to the response.
+//
+       void Received(int path, long long n)
+                    {if (pmFlow) pmFlow->Received(path, n);}
+
+       void Sent(int path, long long n)
+                {if (pmFlow) pmFlow->Sent(path, n);}
 
 static void Init(XrdXrootdFileLock *lp, XrdSysError *erP, bool sfok);
 

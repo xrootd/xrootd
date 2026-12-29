@@ -12,7 +12,7 @@
 # the end datagram, and a socket that already has must grow by the whole
 # file during the mark. With --sum the end counters are added, so bytes
 # counted before the start datagram still count. Socket byte checks run
-# only on Linux, where SockStats reads TCP_INFO. Elsewhere the counters
+# only on Linux, where SockStats reads TCP_INFO. Elsewhere these counters
 # are always zero, so only the firefly metadata is checked. On Linux a
 # pair that is 0/0 is skipped for that socket (a bind-only parallel
 # stream); the file-size minimum still applies to the sockets that
@@ -100,6 +100,7 @@ firefly_endpoint() {
 #               <sent|received> <bytes> [--src-port P] [--dst-port P]
 #               [--application NAME] [--afi ipv4|ipv6] [--address IP]
 #               [--src-ip IP] [--dst-ip IP] [--select] [--sum]
+#               [--exact] [--socket] [--max-seconds S]
 #
 # <bytes> is the minimum of usage.<direction>. A socket below that at
 # the start datagram must reach it by the end datagram. A socket already
@@ -107,11 +108,14 @@ firefly_endpoint() {
 # minimum of the sum of the end counters, so bytes counted before the
 # start datagram still count, and a connection whose counter did not
 # grow is allowed. A 0/0 counter on one socket is skipped; if every
-# socket is 0/0 the minimum fails. Byte checks run only on Linux
-# (--usage). --afi and --address default to an IPv4 client at 127.0.0.1.
+# socket is 0/0 the minimum fails. --socket says that the counters are those
+# of the socket, as for an HTTP third-party copy, so the bytes are checked only
+# on Linux. --afi and --address default to an IPv4 client at 127.0.0.1.
 # --src-ip and --dst-ip override one side of that pair. --src-port and
 # --dst-port are the known port of the flow. --select keeps this tag and
-# ignores any other tag in the slice.
+# ignores any other tag in the slice. --exact requires the counter to go
+# from 0 to <bytes>, the file data of one flow. --max-seconds bounds the
+# time from start-time to end-time.
 firefly_check() {
     local records=$1 offset=$2 exp=$3 act=$4 pairs=$5 direction=$6 bytes=$7
     shift 7
@@ -119,8 +123,9 @@ firefly_check() {
     local select=() usage=()
 
     [[ " $* " == *" --select "* ]] && select=(--select)
-    # SockStats fills counters only on Linux; elsewhere they stay zero.
-    [[ "$(uname)" == Linux ]] && usage=(--usage)
+    # SockStats fills counters only on Linux; elsewhere they stay zero. The
+    # server counts the data of its own flows on each platform.
+    [[ "$(uname)" == Linux || " $* " != *" --socket "* ]] && usage=(--usage)
     rm -f "$fatal"
     if ! wait_for 10 firefly_gate "$fatal" "$records" "$offset" "$exp" "$act" "$pairs" ${select[@]+"${select[@]}"}; then
         echo "timed out waiting for ${pairs} firefly pair(s) for experiment ${exp} activity ${act}" >&2

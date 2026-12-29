@@ -346,6 +346,7 @@ do{bool doWait = dataLen <= 0 || inFlight >= XrdXrootdProtocol::as_maxperreq;
   
 bool XrdXrootdNormAio::CopyL2F(XrdXrootdAioBuff *aioP)
 {
+   dataFile->Received(Protocol->getPathID(), aioP->sfsAio.aio_nbytes);
 
 // Write out the data
 //
@@ -458,7 +459,8 @@ bool XrdXrootdNormAio::Send(XrdXrootdAioBuff *aioP, bool final)
 // Send the data (note that no data means it's a finalresponse)
 //
    if (aioP)
-      {rc = Response.Send(code,(void*)aioP->sfsAio.aio_buf,aioP->Result);
+      {dataFile->Sent(Protocol->getPathID(), aioP->Result);
+       rc = Response.Send(code,(void*)aioP->sfsAio.aio_buf,aioP->Result);
        sendOffset = aioP->sfsAio.aio_offset + aioP->Result;
       } else rc = Response.Send();
 

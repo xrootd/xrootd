@@ -325,6 +325,7 @@ do{bool doWait = dataLen <= 0 || inFlight >= XrdXrootdProtocol::as_maxperreq;
   
 bool XrdXrootdPgrwAio::CopyL2F(XrdXrootdAioBuff *bP)
 {
+   dataFile->Received(Protocol->getPathID(), bP->sfsAio.aio_nbytes);
 
 // Verify the checksums. Upon success, write out the data.
 //
@@ -452,6 +453,7 @@ bool XrdXrootdPgrwAio::SendData(XrdXrootdAioBuff *bP, bool final)
 //     snprintf(trBuff, sizeof(trBuff), "Aio PGR: %d@%ld (%ld)\n",
 //              iovLen, bP->sfsAio.aio_offset, (bP->sfsAio.aio_offset>>12));
 //     std::cerr<<trBuff<<std::flush;
+       dataFile->Sent(Protocol->getPathID(), bP->Result);
        rc = Response.Send(pgrResp.rsp, infoLen, ioVec, iovNum, iovLen);
       } else {
        pgrResp.rsp.bdy.dlen = 0;
@@ -551,7 +553,7 @@ int XrdXrootdPgrwAio::Write(long long offs, int dlen)
 
 // Setup the copy from the network to the file
 //
-   aioState  &= ~aioRead;
+   aioState   = (aioState & ~aioRead) | aioPage;
    dataOffset = highOffset = offs;
    dataLen    = dlen;
 

@@ -179,14 +179,19 @@ int XrdXrootdAioTask::gdDone() // Only called for link to file transfers!
 
 // If we are not pausing for data to be delivered. Drain any oustanding aio
 // requests and discard left over bytes, if any. Note we must copy the left
-// over length as we may recycle before discarding as discard must be last.
+// over length as we may recycle before discarding as discard must be last. The
+// file itself stays, as its request does not end before the discard.
 //
    if (rc <= 0)
       {XrdXrootdProtocol* prot = Protocol;
+       XrdXrootdFile *fP = dataFile;
        int dlen = dataLen;
+       int pgOff = -1;
+       if (aioState & aioPage)
+          pgOff = dataOffset & (XrdProto::kXR_pgPageSZ - 1);
        if (!inFlight) Recycle(true);
           else Recycle(Drain());
-       if (!rc && dlen) return prot->getDump(Comment, dlen);
+       if (!rc && dlen) return prot->getDump(Comment, dlen, fP, pgOff);
       }
    return rc;
 }

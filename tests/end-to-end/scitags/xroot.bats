@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 
 # Fireflies for an XRootD transfer. The tag is scitag.flow on the URL. The
+# supplier of the data is the source of the flow: the server for a download,
+# the client for an upload. The file bytes are usage.sent in both cases. The
 # sections named here are those of the SciTags specification, "Flow and Packet
 # Marking Technical Specification".
 
@@ -17,6 +19,12 @@ setup_file() {
     start_collector peer
     start_server pmark.cfg
     cp "$REF" "$SERVER_DATA/ref.dat"
+
+    # The file system asks for no async I/O. Debug ignores that.
+    printf '%s\n' 'xrootd.async Debug force' 'xrd.timeout read 1' \
+        > "$BATS_FILE_TMPDIR/async.cfg"
+    start_server async pmark.cfg "$BATS_FILE_TMPDIR/async.cfg"
+    cp "$REF" "$ASYNC_DATA/ref.dat"
 
     # Names from a registry file, not a flow id on the URL. cms/production
     # is the default. A path under /atlas is atlas/rebalancing. An explicit
@@ -196,4 +204,149 @@ setup() {
     for addr in "${got[@]}"; do
         [[ "$addr" == 127.0.0.2 ]]
     done
+}
+
+@test "an upload marked 144 names the client as the source" {
+    local path="/t${BATS_TEST_NUMBER}.dat"
+
+    xrdcp "$REF" "$SERVER_URL4/$path?scitag.flow=144"
+    run -0 cmp "$REF" "$SERVER_DATA$path"
+    firefly_check "$FIREFLY_RECORDS" "$OFF" 2 16 1 sent "$SIZE" \
+        --dst-port "$SERVER_PORT" --application xrdcp --exact
+}
+
+@test "a download with 3 streams marks the session and each substream" {
+    local binds wide=$((32 * 1024 * 1024))
+
+    # The copy takes a second, so all substreams are there before its end.
+    make_random_file "$SERVER_DATA/wide.dat" "$wide"
+    xrdcp --streams 3 --xrate 32m "$SERVER_URL4//wide.dat?scitag.flow=144" copy.dat
+    run -0 cmp "$SERVER_DATA/wide.dat" copy.dat
+    # The client logs kXR_bind successful for each substream. The session
+    # connection is marked as well. The file is spread across the sockets,
+    # so the sum of usage.sent covers it.
+    binds=$(grep -c 'kXR_bind successful' "$XRD_LOGFILE" || true)
+    [[ "$binds" -eq 3 ]]
+    firefly_check "$FIREFLY_RECORDS" "$OFF" 2 16 "$((binds + 1))" sent "$wide" \
+        --src-port "$SERVER_PORT" --application xrdcp --sum
+}
+
+@test "a second open on the same connection carries the second SciTag" {
+    # One xrdfs session reuses the socket. The second cat asks for a
+    # different flow id. xrdfs still exits 0 when a command fails, so each
+    # payload is checked on its own. XRD_REQUESTTIMEOUT bounds a stuck transfer.
+    xrdfs "$SERVER_URL4" <<-EOF
+	cat -o first.dat /ref.dat?scitag.flow=144
+	cat -o second.dat /ref.dat?scitag.flow=1024
+	exit
+	EOF
+    run -0 cmp "$REF" first.dat
+    run -0 cmp "$REF" second.dat
+    firefly_check "$FIREFLY_RECORDS" "$OFF" 2 16 1 sent "$SIZE" \
+        --src-port "$SERVER_PORT" --application xrdfs --select --exact
+    firefly_check "$FIREFLY_RECORDS" "$OFF" 16 0 1 sent "$SIZE" \
+        --src-port "$SERVER_PORT" --application xrdfs --select --exact
+    [[ "$(firefly_endpoint "$FIREFLY_RECORDS" "$OFF" 2 16)" == \
+       "$(firefly_endpoint "$FIREFLY_RECORDS" "$OFF" 16 0)" ]]
+}
+
+@test "untagged opens around a tagged one are not counted" {
+    xrdfs "$SERVER_URL4" <<-EOF
+	cat -o first.dat /ref.dat
+	cat -o second.dat /ref.dat?scitag.flow=144
+	cat -o third.dat /ref.dat
+	exit
+	EOF
+    run -0 cmp "$REF" first.dat
+    run -0 cmp "$REF" second.dat
+    run -0 cmp "$REF" third.dat
+    firefly_check "$FIREFLY_RECORDS" "$OFF" 2 16 1 sent "$SIZE" \
+        --src-port "$SERVER_PORT" --application xrdfs --exact
+}
+
+@test "opens with the same SciTag on one connection are one flow" {
+    xrdfs "$SERVER_URL4" <<-EOF
+	cat -o first.dat /ref.dat?scitag.flow=144
+	cat -o second.dat /ref.dat?scitag.flow=144
+	exit
+	EOF
+    run -0 cmp "$REF" first.dat
+    run -0 cmp "$REF" second.dat
+    firefly_check "$FIREFLY_RECORDS" "$OFF" 2 16 1 sent "$((2 * SIZE))" \
+        --src-port "$SERVER_PORT" --application xrdfs --exact
+}
+
+@test "a vector read that fails counts only the data that was sent" {
+    # The first request succeeds. The second has a bad file handle after a good
+    # one, so no data is sent. The third needs two responses, and only the
+    # second of them fails.
+    local first=1500000
+
+    make_random_file "$SERVER_DATA/vector.dat" 2000000
+    run -0 python3 "$BATS_TEST_DIRNAME/raw_client.py" "$SERVER_PORT" \
+        "/vector.dat?scitag.flow=144" readv:0:0:1000,0:5000:2000 \
+        readv:0:0:4000,9:0:4000 "readv:0:0:$first,0:$first:$first"
+    assert_output "ok 3000
+error 0
+error $first"
+    firefly_check "$FIREFLY_RECORDS" "$OFF" 2 16 1 sent $((3000 + first)) \
+        --src-port "$SERVER_PORT" --exact
+}
+
+@test "a write that fails counts all the data that was received" {
+    # The file is open only for reading. The server writes the first part of
+    # the data, which fails, and has to read the rest of it.
+    local bytes=5000000 port
+
+    for port in "$SERVER_PORT" "$ASYNC_PORT"; do
+        OFF=$(firefly_offset "$FIREFLY_RECORDS")
+        run -0 python3 "$BATS_TEST_DIRNAME/raw_client.py" "$port" \
+            "/ref.dat?scitag.flow=144" "write:$bytes"
+        assert_output "error 0"
+        firefly_check "$FIREFLY_RECORDS" "$OFF" 2 16 1 received "$bytes" \
+            --src-port "$port" --exact
+    done
+}
+
+@test "a page write that fails counts the data without the checksums" {
+    local bytes=5000000 port offset
+
+    for port in "$SERVER_PORT" "$ASYNC_PORT"; do
+        for offset in 0 100; do
+            OFF=$(firefly_offset "$FIREFLY_RECORDS")
+            run -0 python3 "$BATS_TEST_DIRNAME/raw_client.py" "$port" \
+                "/ref.dat?scitag.flow=144" "pgwrite:$offset:$bytes"
+            assert_output "error 0"
+            firefly_check "$FIREFLY_RECORDS" "$OFF" 2 16 1 received "$bytes" \
+                --src-port "$port" --exact
+        done
+    done
+}
+
+@test "a write that fails and is cut off counts only the data that arrived" {
+    local sent=3000000
+
+    run -0 python3 "$BATS_TEST_DIRNAME/raw_client.py" "$ASYNC_PORT" \
+        "/ref.dat?scitag.flow=144" "cut:5000000:$sent"
+    firefly_check "$FIREFLY_RECORDS" "$OFF" 2 16 1 received "$sent" \
+        --src-port "$ASYNC_PORT" --exact
+}
+
+@test "parallel copies on one connection count each file on its own tag" {
+    # Two copies of one process share the connection. The files differ in
+    # size, so bytes that land on the other tag are seen.
+    local big=$((32 * 1024 * 1024))
+
+    make_random_file "$SERVER_DATA/big.dat" "$big"
+    mkdir out
+    xrdcp --parallel 2 "$SERVER_URL4//big.dat?scitag.flow=144" \
+        "$SERVER_URL4//ref.dat?scitag.flow=1024" out/
+    run -0 cmp "$SERVER_DATA/big.dat" out/big.dat
+    run -0 cmp "$REF" out/ref.dat
+    firefly_check "$FIREFLY_RECORDS" "$OFF" 2 16 1 sent "$big" \
+        --src-port "$SERVER_PORT" --application xrdcp --select --exact
+    firefly_check "$FIREFLY_RECORDS" "$OFF" 16 0 1 sent "$SIZE" \
+        --src-port "$SERVER_PORT" --application xrdcp --select --exact
+    [[ "$(firefly_endpoint "$FIREFLY_RECORDS" "$OFF" 2 16)" == \
+       "$(firefly_endpoint "$FIREFLY_RECORDS" "$OFF" 16 0)" ]]
 }

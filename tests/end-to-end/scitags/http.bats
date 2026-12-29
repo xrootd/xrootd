@@ -51,6 +51,37 @@ setup_file() {
         export FIREFLY_PORT=$saved
         cp "$REF" "$SRC_DATA/ref.dat"
     fi
+
+    # noscitag marks from the configured default and ignores a SciTag header.
+    # atlas/transfers is experiment 2, activity 16, the same pair a SciTag of
+    # 144 names. A later header of 1024 must not end that firefly.
+    cat > "$BATS_FILE_TMPDIR/scitags.json" <<'EOF'
+{
+  "modified": "test",
+  "experiments": [
+    {
+      "expName": "atlas",
+      "expId": 2,
+      "activities": [
+        {"activityName": "transfers", "activityId": 16}
+      ]
+    }
+  ]
+}
+EOF
+    start_collector plainfly
+    cat > "$BATS_FILE_TMPDIR/noscitag.cfg" <<EOF
+set firefly = $PLAINFLY_PORT
+set peer = $PEER_PORT
+xrootd.pmark use firefly noscitag
+xrootd.pmark ffdest localhost:\$firefly,origin:\$peer
+xrootd.pmark domain any
+xrootd.pmark defsfile $BATS_FILE_TMPDIR/scitags.json
+xrootd.pmark map2exp default atlas
+xrootd.pmark map2act atlas default transfers
+EOF
+    start_server plain http.cfg "$BATS_FILE_TMPDIR/noscitag.cfg"
+    cp "$REF" "$PLAIN_DATA/ref.dat"
 }
 
 teardown_file() {
@@ -133,7 +164,7 @@ http_push() {
     # The active server emits for the server-to-server socket. The source
     # of that flow is the source server. The GET to the source has no SciTag.
     firefly_check "$DSTFLY_RECORDS" "$dst_off" 2 16 1 sent "$SIZE" \
-        --src-port "$SRC_PORT" --application http-put
+        --src-port "$SRC_PORT" --socket --application http-put
     firefly_unchanged "$SRCFLY_RECORDS" "$src_off"
 }
 
@@ -168,7 +199,7 @@ http_push() {
     run -0 grep '^success' body.txt
     run -0 cmp "$SRC_DATA/wide.dat" "$DST_DATA$dest"
     firefly_check "$DSTFLY_RECORDS" "$dst_off" 2 16 4 sent "$wide" \
-        --src-port "$SRC_PORT" --application http-put --sum
+        --src-port "$SRC_PORT" --socket --application http-put --sum
     firefly_unchanged "$SRCFLY_RECORDS" "$src_off"
 }
 
@@ -211,7 +242,7 @@ http_push() {
     run -0 grep '^success' body.txt
     run -0 cmp "$SRC_DATA/ref.dat" "$DST_DATA$dest"
     firefly_check "$DSTFLY_RECORDS" "$dst_off" 2 16 1 sent "$SIZE" \
-        --src-port "$SRC_PORT" --application http-put
+        --src-port "$SRC_PORT" --socket --application http-put
     firefly_unchanged "$SRCFLY_RECORDS" "$src_off"
 }
 
@@ -229,6 +260,134 @@ http_push() {
     # The source server sends the file. Its port on that socket is ephemeral,
     # and the destination's listen port is the destination of the flow.
     firefly_check "$SRCFLY_RECORDS" "$src_off" 2 16 1 sent "$SIZE" \
-        --dst-port "$DST_PORT" --application http-get
+        --dst-port "$DST_PORT" --socket --application http-get
     firefly_unchanged "$DSTFLY_RECORDS" "$dst_off"
+}
+
+@test "a later GET on an unmarked connection carries the SciTag" {
+    # The first request has no tag, so the socket is not marked. The second
+    # names one, and that mark has to start on the same connection. Curl
+    # reports the new connections of each transfer; the second must be zero.
+    local connects
+    connects=$(curl --http1.1 --silent --show-error --fail \
+        -H 'Connection: keep-alive' \
+        -o first.dat --write-out '%{num_connects}\n' \
+        "http://127.0.0.1:${SERVER_PORT}/ref.dat" \
+        --next \
+        -H 'Connection: keep-alive' -H 'SciTag: 144' \
+        -o second.dat --write-out '%{num_connects}\n' \
+        "http://127.0.0.1:${SERVER_PORT}/ref.dat") || return 1
+    [[ "$(sed -n '2p' <<<"$connects")" == 0 ]]
+    run -0 cmp "$REF" first.dat
+    run -0 cmp "$REF" second.dat
+    firefly_check "$FIREFLY_RECORDS" "$OFF" 2 16 1 sent "$SIZE" \
+        --src-port "$SERVER_PORT" --application http-get
+}
+
+@test "a second GET on the same connection carries the second SciTag" {
+    # --next reuses the connection. The second request names another flow,
+    # so the first firefly ends and a new one starts on that socket.
+    curl --http1.1 --silent --show-error --fail \
+        -H 'Connection: keep-alive' -H 'SciTag: 144' \
+        -o first.dat "http://127.0.0.1:${SERVER_PORT}/ref.dat" \
+        --next \
+        -H 'Connection: keep-alive' -H 'SciTag: 1024' \
+        -o second.dat "http://127.0.0.1:${SERVER_PORT}/ref.dat"
+    run -0 cmp "$REF" first.dat
+    run -0 cmp "$REF" second.dat
+    firefly_check "$FIREFLY_RECORDS" "$OFF" 2 16 1 sent "$SIZE" \
+        --src-port "$SERVER_PORT" --application http-get --select
+    firefly_check "$FIREFLY_RECORDS" "$OFF" 16 0 1 sent "$SIZE" \
+        --src-port "$SERVER_PORT" --application http-get --select
+    # The two tags are one socket. Two connections would not share a port.
+    [[ "$(firefly_endpoint "$FIREFLY_RECORDS" "$OFF" 2 16)" == \
+       "$(firefly_endpoint "$FIREFLY_RECORDS" "$OFF" 16 0)" ]]
+}
+
+@test "a second GET with the same SciTag keeps one firefly" {
+    curl --http1.1 --silent --show-error --fail \
+        -H 'Connection: keep-alive' -H 'SciTag: 144' \
+        -o first.dat "http://127.0.0.1:${SERVER_PORT}/ref.dat" \
+        --next \
+        -H 'Connection: keep-alive' -H 'SciTag: 144' \
+        -o second.dat "http://127.0.0.1:${SERVER_PORT}/ref.dat"
+    run -0 cmp "$REF" first.dat
+    run -0 cmp "$REF" second.dat
+    firefly_check "$FIREFLY_RECORDS" "$OFF" 2 16 1 sent "$((2 * SIZE))" \
+        --src-port "$SERVER_PORT" --application http-get
+    # The check returns on the first read that has the one pair. A second
+    # pair that arrives after that read would be another firefly for this
+    # tag, and the test would still pass. Silence means it did not arrive.
+    # A pair that lands between the check and the baseline would be in
+    # that baseline, so the check runs again from OFF after the wait.
+    firefly_unchanged "$FIREFLY_RECORDS" "$(firefly_offset "$FIREFLY_RECORDS")"
+    firefly_check "$FIREFLY_RECORDS" "$OFF" 2 16 1 sent "$((2 * SIZE))" \
+        --src-port "$SERVER_PORT" --application http-get
+}
+
+@test "an ignored SciTag keeps the configured default mark" {
+    # The first GET has no header, so the default (2, 16) marks the socket.
+    # The second names 1024. noscitag does not use that header, and the
+    # firefly that is already (2, 16) has to stay and count both files.
+    local off connects
+    off=$(firefly_offset "$PLAINFLY_RECORDS")
+    connects=$(curl --http1.1 --silent --show-error --fail \
+        -H 'Connection: keep-alive' \
+        -o first.dat --write-out '%{num_connects}\n' \
+        "http://127.0.0.1:${PLAIN_PORT}/ref.dat" \
+        --next \
+        -H 'Connection: keep-alive' -H 'SciTag: 1024' \
+        -o second.dat --write-out '%{num_connects}\n' \
+        "http://127.0.0.1:${PLAIN_PORT}/ref.dat") || return 1
+    [[ "$(sed -n '2p' <<<"$connects")" == 0 ]]
+    run -0 cmp "$REF" first.dat
+    run -0 cmp "$REF" second.dat
+    firefly_check "$PLAINFLY_RECORDS" "$off" 2 16 1 sent "$((2 * SIZE))" \
+        --src-port "$PLAIN_PORT"
+    firefly_unchanged "$PLAINFLY_RECORDS" "$(firefly_offset "$PLAINFLY_RECORDS")"
+    firefly_check "$PLAINFLY_RECORDS" "$off" 2 16 1 sent "$((2 * SIZE))" \
+        --src-port "$PLAIN_PORT"
+}
+
+@test "an untagged GET after a tagged one is not counted" {
+    # The flow id is a part of the flow (section 1), so this is not the same flow.
+    local connects
+    connects=$(curl --http1.1 --silent --show-error --fail \
+        -H 'SciTag: 144' -o first.dat --write-out '%{num_connects}\n' \
+        "http://127.0.0.1:${SERVER_PORT}/ref.dat" \
+        --next --http1.1 --silent --show-error --fail \
+        -o second.dat --write-out '%{num_connects}\n' \
+        "http://127.0.0.1:${SERVER_PORT}/ref.dat") || return 1
+    [[ "$(sed -n '2p' <<<"$connects")" == 0 ]]
+    run -0 cmp "$REF" first.dat
+    run -0 cmp "$REF" second.dat
+    firefly_check "$FIREFLY_RECORDS" "$OFF" 2 16 1 sent "$SIZE" \
+        --src-port "$SERVER_PORT" --application http-get --exact
+}
+
+@test "the end-time is the end of the transfer, not of the connection" {
+    # The connection stays open for 3 seconds after the file.
+    python3 - "$SERVER_PORT" <<-'EOF'
+	import http.client, sys, time
+	conn = http.client.HTTPConnection("127.0.0.1", int(sys.argv[1]))
+	conn.request("GET", "/ref.dat", headers={"SciTag": "144"})
+	conn.getresponse().read()
+	time.sleep(3)
+	conn.close()
+	EOF
+    firefly_check "$FIREFLY_RECORDS" "$OFF" 2 16 1 sent "$SIZE" \
+        --src-port "$SERVER_PORT" --application http-get --exact \
+        --max-seconds 2
+}
+
+@test "a PUT marked by the configured default names the client as the source" {
+    # No SciTag header, so nothing but the open tells the direction.
+    local off path="/t${BATS_TEST_NUMBER}.dat"
+
+    off=$(firefly_offset "$PLAINFLY_RECORDS")
+    curl --silent --show-error --fail -T "$REF" \
+        "http://127.0.0.1:${PLAIN_PORT}${path}"
+    run -0 cmp "$REF" "$PLAIN_DATA$path"
+    firefly_check "$PLAINFLY_RECORDS" "$off" 2 16 1 sent "$SIZE" \
+        --dst-port "$PLAIN_PORT" --exact
 }

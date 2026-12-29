@@ -726,6 +726,9 @@ void XrdXrootdProtocol::Recycle(XrdLink *lp, int csec, const char *reason)
                streamMutex.UnLock();
               }
           } else streamMutex.UnLock();
+       // The end firefly reads the RTT from the socket. Close() closes this
+       // descriptor after Recycle returns, so end the marks of this path here.
+       if (pMarks) {pMarks->DropPath(PathID); pMarks.reset();}
        boundRecycle->Post();
        if (lp) return;  // Async close
       }
@@ -1086,10 +1089,6 @@ void XrdXrootdProtocol::Cleanup()
        streamMutex.UnLock();
       }
 
-// Handle packet parking (needs to be done before deleting other stuff)
-//
-   if (pmHandle) delete pmHandle;
-
 // Release any internal monitoring information
 //
    if (Entity.moninfo) {free(Entity.moninfo); Entity.moninfo = 0;}
@@ -1114,6 +1113,15 @@ void XrdXrootdProtocol::Cleanup()
    if (FTab)
       {FTab->Recycle(Monitor.Files() ? Monitor.Agent : 0);
        FTab = 0;
+      }
+
+// End flow marking after the files, as that waited for async I/O to finish.
+// Only the login stream ends the marks of the session.
+//
+   dumpFlow.reset();
+   if (pMarks)
+      {if (Status != XRD_BOUNDPATH) pMarks->End();
+       pMarks.reset();
       }
 
 // Handle statistics
@@ -1412,7 +1420,8 @@ do{struct iovec *ioV = gdCtl.iovVec;
 /*                               g e t D u m p                                */
 /******************************************************************************/
   
-int XrdXrootdProtocol::getDump(const char *dtype, int dlen)
+int XrdXrootdProtocol::getDump(const char *dtype, int dlen, XrdXrootdFile *fP,
+                               int pgOff)
 {
    bool inCB = (gdCtl.Status == GetDataCtl::inCallBk);
 
@@ -1422,6 +1431,12 @@ int XrdXrootdProtocol::getDump(const char *dtype, int dlen)
    gdCtl.DumpLen = dlen;     // Bytes left to drain
    gdCtl.ioDType = dtype;    // Name of the data being read for tracing
    gdCtl.Status  = GetDataCtl::inDump;
+
+// Hold the flow, as the link can fail before all of the data arrives
+//
+   dumpFlow = fP->pmFlow;
+   dumpLen  = dlen;
+   dumpOff  = pgOff;
 
 // Effect the read. We prevent recursive calls if this was called while
 // we were in a callback, which is possible due to I/O continuations.
@@ -1446,6 +1461,10 @@ int XrdXrootdProtocol::getDumpCont()
         {if (gdCtl.DumpLen <= (int)sizeof(buff)) rwant = gdCtl.DumpLen;
             else rwant = sizeof(buff);
          if ((rlen = Link->Recv(buff, rwant, readWait)) <= 0) break;
+         if (dumpFlow)
+            dumpFlow->Received(PathID, dumpOff < 0 ? rlen
+                               : XrdXrootdPMarks::PageData(dumpOff,
+                                         dumpLen - gdCtl.DumpLen, rlen));
          gdCtl.DumpLen -= rlen;
         }
 
@@ -1455,6 +1474,7 @@ int XrdXrootdProtocol::getDumpCont()
       {if (gdCtl.DumpLen < 0) Link->setEtext("link read overrun error");
           else if (rlen != -ENOMSG) Link->setEtext("link read error");
        gdCtl.Status = GetDataCtl::inNone;
+       dumpFlow.reset();
        return -1;
       }
 
@@ -1462,6 +1482,7 @@ int XrdXrootdProtocol::getDumpCont()
 //
    if (gdCtl.DumpLen == 0)
       {gdCtl.Status = GetDataCtl::inNone;
+       dumpFlow.reset();
        return 0;
       }
 
@@ -1485,7 +1506,7 @@ void XrdXrootdProtocol::Reset()
    argp               = 0;
    Link               = 0;
    FTab               = 0;
-   pmHandle           = 0;
+   pMarks.reset();
    ResumePio          = 0;
    Resume             = 0;
    myBuff             = (char *)&Request;
