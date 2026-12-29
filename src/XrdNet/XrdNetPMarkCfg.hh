@@ -38,6 +38,8 @@ class XrdScheduler;
 class XrdSysError;
 class XrdSysTrace;
 
+#include <atomic>
+
 #include "XrdNet/XrdNetPMark.hh"
 
 class XrdNetPMarkCfg : public XrdNetPMark
@@ -57,6 +59,30 @@ static  XrdNetPMark *Config(XrdSysError *eLog, XrdScheduler *sched,
                             XrdSysTrace *trc,  bool &fatal);
 
 static  int          Parse(XrdSysError *eLog, XrdOucStream &Config);
+
+// Get the mark for an open without starting a firefly: the experiment and the
+// activity which Begin() would use. Returns false if Begin() would not mark it.
+static  bool    getMark(XrdSecEntity &Client, const char *path,
+                        const char *cgi, int &ecode, int &acode);
+
+// The data of a flow on one connection, for a caller that counts it. Any thread
+// can update it at any time.
+struct Usage
+      {std::atomic<long long> received{0}; // Bytes that this server received
+       std::atomic<long long> sent{0};     // Bytes that this server sent
+       std::atomic<long long> endTime{0};  // End of the data in microseconds
+                                           // since the epoch, 0 if it goes on
+      };
+
+// Start a firefly for one flow on a connection, for a caller that knows the
+// direction of the data and counts the data itself. The client is the source
+// of the flow when fromClient is true, otherwise the server is. The usage must
+// stay valid until the handle is deleted, as each firefly reports its current
+// values. Returns nil if the firefly could not be started.
+static  XrdNetPMark::Handle *Start(XrdNetAddrInfo &addr,
+                                   XrdNetPMark::Handle &mark,
+                                   const Usage &usage,
+                                   bool fromClient, const char *tident);
 
                      XrdNetPMarkCfg() {}
 

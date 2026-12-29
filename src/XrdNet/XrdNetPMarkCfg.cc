@@ -162,6 +162,8 @@ struct CfgInfo
       };
 
 CfgInfo      *Cfg = 0;
+
+bool Admitted(XrdSecEntity &client);
 }
 using namespace XrdNetPMarkConfig;
 
@@ -184,20 +186,9 @@ XrdNetPMark::Handle *XrdNetPMarkCfg::Begin(XrdSecEntity &client,
 
 // If we need to screen out domains, do that
 //
-   if (chkDom)
-      {XrdNetAddrInfo &addrInfo = *client.addrInfo;
-       char domType = (addrInfo.isPrivate() ? domLcl : domRmt);
-       if (domType == domRmt && *myDomain)
-          {const char *urName = addrInfo.Name();
-           if (urName && XrdNetAddrInfo::isHostName(urName))
-              {const char *dot = index(urName, '.');
-               if (dot && !strcmp(dot+1, myDomain)) domType = domLcl;
-              }
-          }
-       if (domType != chkDom)
-          {DBGID(client.tident, "Skipping sending flow info; unwanted domain");
-           return 0;
-          }
+   if (!Admitted(client))
+      {DBGID(client.tident, "Skipping sending flow info; unwanted domain");
+       return 0;
       }
 
 // Now get the experiment and activity code. If we can't get at least the
@@ -226,6 +217,47 @@ XrdNetPMark::Handle *XrdNetPMarkCfg::Begin(XrdSecEntity &client,
 //
    XrdNetPMark::Handle handle(app, eCode, aCode);
    return Begin(*client.addrInfo, handle, client.tident);
+}
+
+/******************************************************************************/
+/*                              A d m i t t e d                               */
+/******************************************************************************/
+
+bool XrdNetPMarkConfig::Admitted(XrdSecEntity &client)
+{
+   if (!chkDom) return true;
+
+   XrdNetAddrInfo &addrInfo = *client.addrInfo;
+   char domType = (addrInfo.isPrivate() ? domLcl : domRmt);
+   if (domType == domRmt && *myDomain)
+      {const char *urName = addrInfo.Name();
+       if (urName && XrdNetAddrInfo::isHostName(urName))
+          {const char *dot = index(urName, '.');
+           if (dot && !strcmp(dot+1, myDomain)) domType = domLcl;
+          }
+      }
+   return domType == chkDom;
+}
+
+/******************************************************************************/
+/*                               g e t M a r k                                */
+/******************************************************************************/
+
+bool XrdNetPMarkCfg::getMark(XrdSecEntity &client, const char *path,
+                             const char *cgi, int &ecode, int &acode)
+{
+   ecode = acode = 0;
+   if (!Admitted(client)) return false;
+   if (!getCodes(client, path, cgi, ecode, acode)) return false;
+
+// Begin() emits only a valid mark, and only when firefly is on
+//
+   XrdNetPMark::Handle handle(0, ecode, acode);
+   if (!(handle.Valid() && useFFly))
+      {ecode = acode = 0;
+       return false;
+      }
+   return true;
 }
 
 /******************************************************************************/
@@ -260,6 +292,25 @@ XrdNetPMark::Handle *XrdNetPMarkCfg::Begin(XrdNetAddrInfo      &addrInfo,
 
 // All done, nothing will be pmarked
 //
+   return 0;
+}
+
+/******************************************************************************/
+/*                                 S t a r t                                  */
+/******************************************************************************/
+
+XrdNetPMark::Handle *XrdNetPMarkCfg::Start(XrdNetAddrInfo      &addrInfo,
+                                           XrdNetPMark::Handle &mark,
+                                           const Usage         &usage,
+                                           bool                 fromClient,
+                                           const char          *tident)
+{
+   if (!mark.Valid() || !useFFly) return 0;
+
+   XrdNetPMarkFF *pmFF = new XrdNetPMarkFF(mark, tident, usage, fromClient);
+   if (pmFF->Start(addrInfo)) return pmFF;
+   delete pmFF;
+   eDest->Emsg("PMark_Start", "Unable to start pmark for session", tident);
    return 0;
 }
 

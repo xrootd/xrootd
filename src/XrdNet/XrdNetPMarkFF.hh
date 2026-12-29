@@ -30,7 +30,10 @@
 /* specific prior written permission of the institution or contributor.       */
 /******************************************************************************/
 
-#include "XrdNet/XrdNetPMark.hh"
+#include <cstdint>
+#include <cstring>
+
+#include "XrdNet/XrdNetPMarkCfg.hh"
 #include "XrdNet/XrdNetSockAddr.hh"
 
 class  XrdNetAddrInfo;
@@ -43,8 +46,20 @@ void         addHandle(XrdNetPMark::Handle *fh) {xtraFH = fh;}
 
 bool         Start(XrdNetAddrInfo &addr);
 
+// The usage comes from the socket. The application http-put, which HTTP TPC
+// sets as well, tells that the peer is the source of the data.
+//
              XrdNetPMarkFF(XrdNetPMark::Handle &h, const char *tid)
-                          : XrdNetPMark::Handle(h), tident(tid) {}
+                          : XrdNetPMark::Handle(h), tident(tid),
+                            fromPeer(appName && !strcmp(appName, "http-put")),
+                            usage(0) {}
+
+// The caller counts the usage and knows the source
+//
+             XrdNetPMarkFF(XrdNetPMark::Handle &h, const char *tid,
+                           const XrdNetPMarkCfg::Usage &use, bool isPeer)
+                          : XrdNetPMark::Handle(h), tident(tid),
+                            fromPeer(isPeer), usage(&use) {}
 
 virtual     ~XrdNetPMarkFF();
 
@@ -58,7 +73,7 @@ struct sockStats
       };
 
 bool        Emit(const char *state, const char *cT, const char *eT);
-const char *getUTC(char *utcBuff, int utcBLen);
+const char *getUTC(char *utcBuff, int utcBLen, long long when=0);
 void        SockStats(struct sockStats &ss);
 
 XrdNetSockAddr      *mySad  = 0;
@@ -66,6 +81,8 @@ XrdNetSockAddr       mySrc{};
 XrdNetPMark::Handle *xtraFH = 0;
 
 const char *tident;
+bool        fromPeer;            // The peer is the source of the data
+const XrdNetPMarkCfg::Usage *usage; // From the caller, nil for the socket
 char       *oDest    = 0;
 char       *ffHdr    = 0;
 char       *ffTail   = 0;

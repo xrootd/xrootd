@@ -148,6 +148,7 @@ bool XrdNetPMarkFF::Emit(const char *state, const char *cT, const char *eT)
    char msgBuff[1024];
 
    SockStats(ss);
+   if (usage) {ss.bRecv = usage->received; ss.bSent = usage->sent;}
 
 // Note that the supplier of the data is the source. Hence, for put requests
 // the client is designated as the source o/w it is the server. So, on a
@@ -155,7 +156,7 @@ bool XrdNetPMarkFF::Emit(const char *state, const char *cT, const char *eT)
 // source (i.e. client) sent. Note the temlate is "usage: recv sent".
 //
    int n;
-   if (appName && !strcmp(appName, "http-put"))
+   if (fromPeer)
       {n = snprintf(msgBuff, sizeof(msgBuff), ffHdr, state, cT, eT,
                              ss.bSent, ss.bRecv, ss.msRTT, ss.usRTT);
       } else {
@@ -200,15 +201,17 @@ bool XrdNetPMarkFF::Emit(const char *state, const char *cT, const char *eT)
 /* Private:                       g e t U T C                                 */
 /******************************************************************************/
   
-const char *XrdNetPMarkFF::getUTC(char *utcBuff, int utcBLen)
+const char *XrdNetPMarkFF::getUTC(char *utcBuff, int utcBLen,
+                                  long long when)
 {
    struct timeval tod;
    struct tm utcDT;
    char *bP;
 
-// Get the current time in UTC
+// Get the current time in UTC unless we have been given a time in microseconds
 //
-   gettimeofday(&tod, 0);
+   if (when) {tod.tv_sec = when/1000000; tod.tv_usec = when%1000000;}
+      else gettimeofday(&tod, 0);
    gmtime_r(&tod.tv_sec, &utcDT);
 
 // Format this ISO-style
@@ -281,7 +284,9 @@ XrdNetPMarkFF::~XrdNetPMarkFF()
    if (fdOK || odOK)
       {char utcBuff[40], endBuff[80];
        snprintf(endBuff, sizeof(endBuff), ffEnd,
-                         getUTC(utcBuff, sizeof(utcBuff)));
+                         getUTC(utcBuff, sizeof(utcBuff),
+                                (usage ? usage->endTime.load() : 0)));
+       getUTC(utcBuff, sizeof(utcBuff));
        Emit("end", utcBuff, endBuff);
       }
 
@@ -417,13 +422,12 @@ bool XrdNetPMarkFF::Start(XrdNetAddrInfo &addr)
       }
 
 // Note that by convention FF packets the supplier of the data is designated
-// as the source. We only know this at this point for http requests and even
-// then it's hardly accurate. So, for put requests the src if the client.  
-// Ottherwise, we designate the server as the source.
+// as the source. So, the client is the source when it uploads data. Otherwise,
+// we designate the server as the source.
 //
    char bseg2[256];
    int len2;
-   if (appName && !strcmp(appName, "http-put"))
+   if (fromPeer)
       {len2 = snprintf(bseg2, sizeof(bseg2), ffFmt2,
                               clType, clIP, svIP, clPort, svPort);
       } else {
