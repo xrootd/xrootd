@@ -5,6 +5,7 @@ add_unit_tests(
     XrdNetIdentity.cc
     XrdNetMsg.cc
     XrdNetPMark.cc
+    XrdNetPMarkCfg.cc
   LIBRARIES
     XrdUtils
 )

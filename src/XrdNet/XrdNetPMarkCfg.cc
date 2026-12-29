@@ -846,7 +846,7 @@ bool XrdNetPMarkCfg::getCodes(XrdSecEntity &client, const char *path,
       {std::map<std::string, ExpInfo*>::iterator itV;
        char voBuff[256];
        const char *VO = Extract(client.vorg, voBuff, sizeof(voBuff));
-       if (VO && (itV = v2eMap.find(std::string(client.vorg))) != v2eMap.end())
+       if (VO && (itV = v2eMap.find(std::string(VO))) != v2eMap.end())
           expP = itV->second;
       }
 
@@ -877,7 +877,7 @@ bool XrdNetPMarkCfg::getCodes(XrdSecEntity &client, const char *path,
        char roBuff[256];
        const char *RO = Extract(client.role, roBuff, sizeof(roBuff));
        if (RO)
-          {itR = expP->r2aMap.find(std::string(client.role));
+          {itR = expP->r2aMap.find(std::string(RO));
            if (itR != expP->r2aMap.end())
               {acode = itR->second.Code;
                return true;
