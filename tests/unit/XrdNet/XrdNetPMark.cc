@@ -3,6 +3,7 @@
 //
 // getEA splits scitag.flow into a 9-bit experiment and a 6-bit activity. A
 // missing key is not a tag. A value outside 65..65535 is reported as 0,0.
+// Activity 0 with an experiment in range is a partial mark.
 //------------------------------------------------------------------------------
 
 #include "XrdNet/XrdNetPMark.hh"
@@ -69,4 +70,20 @@ TEST(PMarkTest, MissingFlowIsNotATag)
   EXPECT_FALSE(XrdNetPMark::getEA(nullptr, experimentId, activityId));
   EXPECT_FALSE(XrdNetPMark::getEA("", experimentId, activityId));
   EXPECT_FALSE(XrdNetPMark::getEA("xrd.close=1", experimentId, activityId));
+}
+
+// 1024 is 16 << 6 | 0. Activity 0 must stay valid so the partial mark is emitted.
+TEST(PMarkTest, Flow1024IsPartialAndValid)
+{
+  ExpectFlow("scitag.flow=1024", 16, 0);
+}
+
+// Activity 0 is valid across the experiment field, and only 0,0 has no
+// experiment. Experiment 1024 is past that 9-bit field.
+TEST(PMarkTest, PartialMarkStaysInsideTheExperimentField)
+{
+  EXPECT_TRUE(XrdNetPMark::Handle(nullptr, 1, 0).Valid());
+  EXPECT_TRUE(XrdNetPMark::Handle(nullptr, 1023, 0).Valid());
+  EXPECT_FALSE(XrdNetPMark::Handle(nullptr, 0, 1).Valid());
+  EXPECT_FALSE(XrdNetPMark::Handle(nullptr, 1024, 0).Valid());
 }

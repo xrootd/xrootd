@@ -155,3 +155,10 @@ setup() {
     firefly_check "$PEER_RECORDS" "$peer" 2 16 1 sent "$SIZE" \
         --src-port "$SERVER_PORT" --application xrdcp
 }
+
+@test "a download marked 1024 reports experiment 16 and activity 0" {
+    xrdcp "$SERVER_URL4//ref.dat?scitag.flow=1024" copy.dat
+    run -0 cmp "$REF" copy.dat
+    firefly_check "$FIREFLY_RECORDS" "$OFF" 16 0 1 sent "$SIZE" \
+        --src-port "$SERVER_PORT" --application xrdcp
+}

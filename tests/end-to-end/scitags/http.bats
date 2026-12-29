@@ -159,3 +159,21 @@ http_copy() {
         --src-port "$SRC_PORT" --application http-put --sum
     firefly_unchanged "$SRCFLY_RECORDS" "$src_off"
 }
+
+@test "a GET with SciTag 1024 reports experiment 16 and activity 0" {
+    curl --silent --show-error --fail -H 'SciTag: 1024' -o copy.dat \
+        "http://127.0.0.1:${SERVER_PORT}/ref.dat"
+    run -0 cmp "$REF" copy.dat
+    firefly_check "$FIREFLY_RECORDS" "$OFF" 16 0 1 sent "$SIZE" \
+        --src-port "$SERVER_PORT" --application http-get
+}
+
+@test "a PUT with SciTag 1024 reports experiment 16 and activity 0" {
+    local path="/t${BATS_TEST_NUMBER}.dat"
+
+    curl --silent --show-error --fail -H 'SciTag: 1024' -T "$REF" \
+        "http://127.0.0.1:${SERVER_PORT}${path}"
+    run -0 cmp "$REF" "$SERVER_DATA$path"
+    firefly_check "$FIREFLY_RECORDS" "$OFF" 16 0 1 sent "$SIZE" \
+        --dst-port "$SERVER_PORT" --application http-put
+}
