@@ -25,11 +25,10 @@
 #include "XrdSec/XrdSecEntity.hh"
 #include "XrdNet/XrdNetAddrInfo.hh"
 #include "XrdNet/XrdNetAddr.hh"
-#include "XrdHttp/XrdHttpExtHandler.hh"
 
 #include <map>
 #include <memory>
-#include <queue>
+#include <string>
 
 namespace TPC {
   enum class TpcType;
@@ -45,7 +44,6 @@ namespace TPC {
  * objects from the socket information previously registered.
  *
  * In the case of multi-stream HTTP TPC transfers, a flow marking handle will be created for each stream.
- * The first one will be created as a basic one. The other will be created using the first flow marking handle as a basis.
  */
 namespace XrdHttpTpc
 {
@@ -66,7 +64,13 @@ public:
     XrdSecEntity client;
   };
 
-  PMarkManager(XrdHttpExtReq & req, const TPC::TpcType type);
+  /**
+   * @param pmark the flow marking, or nullptr if it is not configured
+   * @param sciTag the value of the SciTag header, or -1 if there was none
+   * @param resource the path of the local file
+   * @param type tells if this server pulls or pushes the file
+   */
+  PMarkManager(XrdNetPMark *pmark, int sciTag, const std::string &resource, const TPC::TpcType type);
 
   /**
    * Will connect the socket attached to the file descriptor within a certain timeout and add the file descriptor to the.
@@ -98,7 +102,9 @@ public:
   void startTransfer();
 
   /**
-   * Creates the different flow marking handles that mark the flows of the transfer
+   * Creates a flow marking handle for each socket that was registered since the last call.
+   * A socket that cannot be marked, for example because its peer is not in the
+   * configured domain, is skipped and does not affect the others.
    *
    * Call this after the curl_multi_perform() has been called.
    */
@@ -124,14 +130,16 @@ private:
   */
   void addFd(int fd, const struct sockaddr * sockP);
 
-  // The queue of socket information from which we will create the flow marking handles
-  std::queue<SocketInfo> mSocketInfos;
+  // The sockets that wait for a flow marking handle, by their FD
+  std::map<int, SocketInfo> mPendingSockets;
   // The map of socket FD and flow marking handles
   std::map<int,std::unique_ptr<XrdNetPMark::Handle>> mPmarkHandles;
   // The instance of the flow marking functionality
   XrdNetPMark * mPmark;
-  // The XrdHttpTPC request information
-  XrdHttpExtReq & mReq;
+  // The value of the SciTag header, -1 if there was none
+  int mSciTag;
+  // The path of the local file
+  std::string mResource;
   // Is true when startTransfer(...) has been called
   bool mTransferWillStart;
   // Is true if this transfer is a HTTP TPC PULL transfer, false otherwise

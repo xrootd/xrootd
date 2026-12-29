@@ -71,7 +71,7 @@ private:
 
         TPCLogRecord(XrdHttpExtReq &req, const TpcType tpcType)
           : bytes_transferred(-1), status(-1), tpc_status(-1), streams(1), isIPv6(false),
-            allow_local(false), allow_private(false), mReq(req), pmarkManager(mReq, tpcType), mTpcType(tpcType)
+            allow_local(false), allow_private(false), mReq(req), pmarkManager(req.pmark, req.mSciTag, req.resource, tpcType), mTpcType(tpcType)
         {
           gettimeofday(&begT, 0); // Set effective start time
           SetLocalURL(req);
