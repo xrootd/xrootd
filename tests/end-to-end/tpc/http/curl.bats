@@ -26,6 +26,7 @@ setup_file() {
     start_server src "${snippets[@]}"
     start_server dst "${snippets[@]}"
     start_collector firefly
+    start_collector peer
     SETUP_PRELOAD=$(checkclose) start_server pmark "${snippets[@]}" pmark.cfg
 }
 
