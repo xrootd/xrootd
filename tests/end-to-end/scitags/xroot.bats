@@ -9,6 +9,11 @@
 load ../setup/server.bash
 load firefly.bash
 
+# Print a UDP port that nothing listens on.
+free_udp_port() {
+    python3 -c 'import socket; s=socket.socket(type=socket.SOCK_DGRAM); s.bind(("", 0)); print(s.getsockname()[1])'
+}
+
 setup_file() {
     export SIZE=$((1024 * 1024))
     export REF="$BATS_FILE_TMPDIR/ref.dat"
@@ -67,6 +72,18 @@ EOF
     mkdir -p "$NAMED_DATA/atlas"
     cp "$REF" "$NAMED_DATA/ref.dat"
     cp "$REF" "$NAMED_DATA/atlas/ref.dat"
+
+    # Nothing listens on the port of this collector, so the sends to it fail.
+    start_collector deafpeer
+    cat > "$BATS_FILE_TMPDIR/deaf.cfg" <<EOF
+set firefly = $(free_udp_port)
+set peer = $DEAFPEER_PORT
+xrootd.pmark use firefly scitag
+xrootd.pmark ffdest localhost:\$firefly,origin:\$peer
+xrootd.pmark domain any
+EOF
+    start_server deaf "$BATS_FILE_TMPDIR/deaf.cfg"
+    cp "$REF" "$DEAF_DATA/ref.dat"
 }
 
 teardown_file() {
@@ -373,5 +390,20 @@ error $first"
         run -0 cmp "$REF" copy.dat
         firefly_check "$FIREFLY_RECORDS" "$OFF" 2 16 1 sent "$SIZE" \
             --src-port "$SERVER_PORT" --application "${name:0:53}"
+    done
+}
+
+@test "the peer gets each firefly when the collector is down" {
+    # The error of one send is reported by the next one. So it is the end of
+    # the first flow that fails, and the start of a later one.
+    local off
+
+    for _ in 1 2 3; do
+        off=$(firefly_offset "$DEAFPEER_RECORDS")
+        rm -f copy.dat
+        xrdcp "$DEAF_URL4//ref.dat?scitag.flow=144" copy.dat
+        run -0 cmp "$REF" copy.dat
+        firefly_check "$DEAFPEER_RECORDS" "$off" 2 16 1 sent "$SIZE" \
+            --src-port "$DEAF_PORT" --application xrdcp
     done
 }

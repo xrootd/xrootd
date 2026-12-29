@@ -188,12 +188,12 @@ bool XrdNetPMarkFF::Emit(const char *state, const char *cT, const char *eT)
 
    memcpy(msgBuff+n, ffTail, ffTailsz+1);
 
+// The collector and the origin do not depend on each other. One that fails gets
+// no more messages about this flow, but the other one still does.
+//
    if (fdOK)
       {DEBUG("Sending pmark s-msg: " <<msgBuff);
-       if (netMsg->Send(msgBuff, n+ffTailsz) < 0)
-          {fdOK = false;
-           return false;
-          }
+       if (netMsg->Send(msgBuff, n+ffTailsz) < 0) fdOK = false;
       }
 
    if (odOK)
@@ -204,13 +204,10 @@ bool XrdNetPMarkFF::Emit(const char *state, const char *cT, const char *eT)
        int rc = (haveSrc
                 ? netOrg->Send(oDest, *mySad, mySrc, msgBuff, n+ffTailsz)
                 : netOrg->Send(oDest, *mySad, msgBuff, n+ffTailsz));
-       if (rc < 0)
-          {odOK = false;
-           return false;
-          }
+       if (rc < 0) odOK = false;
       }
 
-   return true;
+   return fdOK || odOK;
 }
 
 /******************************************************************************/
