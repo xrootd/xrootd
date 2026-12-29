@@ -33,6 +33,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <string>
 #include <unistd.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -43,6 +44,7 @@
 #include "XrdNet/XrdNetMsg.hh"
 #include "XrdNet/XrdNetPMarkFF.hh"
 #include "XrdNet/XrdNetUtils.hh"
+#include "XrdOuc/XrdOucJson.hh"
 #include "XrdSys/XrdSysError.hh"
 #include "XrdSys/XrdSysTrace.hh"
   
@@ -93,9 +95,23 @@ const char *ffFmt2 =
   "}"
 "}";
 
-const char *ffApp = ",\"application\":\"%.*s\"";
+const char *ffApp = ",\"application\":%s"; //-> the quoted name
 
 const char *ffEnd = ",\"end-time\":\"%s\"";
+
+// Get the application name as a JSON string, with the quotes. The client can
+// choose the name, thus it can have any character. Bytes that are not UTF-8 are
+// left out. A name whose string is longer than maxLen is cut.
+//
+std::string AppString(const char *appName, size_t maxLen)
+{
+   using json = nlohmann::json;
+   std::string name(appName, strnlen(appName, maxLen)), text;
+
+   while((text = json(name).dump(-1, ' ', true, json::error_handler_t::ignore))
+         .size() > maxLen) name.pop_back();
+   return text;
+}
 }
   
 /******************************************************************************/
@@ -346,7 +362,8 @@ bool XrdNetPMarkFF::Start(XrdNetAddrInfo &addr)
 // Preform app if we need to
 //
    if (!appName) *appInfo = 0;
-      else snprintf(appInfo,sizeof(appInfo),ffApp,sizeof(appInfo)-20,appName);
+      else snprintf(appInfo, sizeof(appInfo), ffApp,
+                    AppString(appName, sizeof(appInfo)-20).c_str());
 
 // Get the file descriptor for the socket
 //

@@ -359,3 +359,19 @@ error $first"
     firefly_check "$FIREFLY_RECORDS" "$OFF" 2 16 1 sent "$SIZE" \
         --src-port "$SERVER_PORT" --application xrdcp
 }
+
+@test "an application name with JSON syntax is escaped" {
+    # The first name closes the string and adds a key. The second is longer
+    # than the firefly allows, and the cut must not split an escape.
+    local quotes name
+
+    printf -v quotes '%0.s"' {1..200}
+    for name in 'my"app\x","activity-id":"1' "$quotes"; do
+        OFF=$(firefly_offset "$FIREFLY_RECORDS")
+        rm -f copy.dat
+        xrdcp "$SERVER_URL4//ref.dat?scitag.flow=144&pmark.appname=${name}" copy.dat
+        run -0 cmp "$REF" copy.dat
+        firefly_check "$FIREFLY_RECORDS" "$OFF" 2 16 1 sent "$SIZE" \
+            --src-port "$SERVER_PORT" --application "${name:0:53}"
+    done
+}
