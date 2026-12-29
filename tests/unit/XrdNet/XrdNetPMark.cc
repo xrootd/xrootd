@@ -1,9 +1,10 @@
 //------------------------------------------------------------------------------
 // Unit tests for XrdNetPMark::getEA and Handle::Valid.
 //
-// getEA splits scitag.flow into a 9-bit experiment and a 6-bit activity. A
-// missing key is not a tag. A value outside 65..65535 is reported as 0,0.
-// Activity 0 with an experiment in range is a partial mark.
+// getEA splits scitag.flow into a 9-bit experiment and a 6-bit activity.
+// The name is the CGI key, and the last one wins. Activity 0 with an
+// experiment in range is a partial mark. An integer outside of 65..65535 and an
+// empty value are reported as 0,0. Any other value or no key is not a tag.
 //------------------------------------------------------------------------------
 
 #include "XrdNet/XrdNetPMark.hh"
@@ -86,4 +87,46 @@ TEST(PMarkTest, PartialMarkStaysInsideTheExperimentField)
   EXPECT_TRUE(XrdNetPMark::Handle(nullptr, 1023, 0).Valid());
   EXPECT_FALSE(XrdNetPMark::Handle(nullptr, 0, 1).Valid());
   EXPECT_FALSE(XrdNetPMark::Handle(nullptr, 1024, 0).Valid());
+}
+
+// note=scitag.flow=1024 is the key "note". The last real scitag.flow wins.
+TEST(PMarkTest, TheKeyIsTheNameAndTheLastOneWins)
+{
+  ExpectFlow("note=scitag.flow=1024&scitag.flow=144", 2, 16);
+  ExpectFlow("scitag.flow=144&note=scitag.flow=1024", 2, 16);
+  ExpectFlow("scitag.flow=1024&scitag.flow=144", 2, 16);
+  ExpectFlow("&scitag.flow=144", 2, 16);
+}
+
+// An empty value and an integer out of range are tags, but invalid ones. The
+// last one wins, so it replaces 144.
+TEST(PMarkTest, AnInvalidFlowIsTheZeroMark)
+{
+  ExpectZero("scitag.flow=");
+  ExpectZero("scitag.flow=144&scitag.flow=");
+  ExpectZero("scitag.flow=-144");
+  ExpectZero("scitag.flow=000");
+  ExpectZero("scitag.flow=999999999999999999");
+}
+
+// The value has to be one integer. 144abc is not 144, and it is no tag.
+TEST(PMarkTest, AValueThatIsNoIntegerIsNotATag)
+{
+  for (const char *cgi : {"scitag.flow=144abc", "scitag.flow=abc",
+                          "scitag.flow=+", "scitag.flow=-", "scitag.flow=1+4",
+                          "scitag.flow=144&scitag.flow=abc"}) {
+    int experimentId = -1, activityId = -1;
+    EXPECT_FALSE(XrdNetPMark::getEA(cgi, experimentId, activityId)) << cgi;
+    EXPECT_EQ(experimentId, 0) << cgi;
+    EXPECT_EQ(activityId, 0) << cgi;
+  }
+}
+
+TEST(PMarkTest, AKeyThatOnlyContainsTheNameIsNotATag)
+{
+  int experimentId = -1, activityId = -1;
+
+  EXPECT_FALSE(XrdNetPMark::getEA("xscitag.flow=144", experimentId, activityId));
+  EXPECT_EQ(experimentId, 0);
+  EXPECT_EQ(activityId, 0);
 }
