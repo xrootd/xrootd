@@ -39,6 +39,7 @@ public:
     tried.push_back(port);
     lastPath = path;
     lastCgi = cgi;
+    if (client.vorg) lastUser = std::string(client.name) + " " + client.vorg + " " + client.role;
     if (refused.count(port)) return nullptr;
     begun.push_back(port);
     return new FakeHandle(*this, port);
@@ -53,7 +54,7 @@ public:
 
   std::set<int> refused;
   std::vector<int> tried, begun, ended;
-  std::string lastPath, lastCgi;
+  std::string lastPath, lastCgi, lastUser;
 };
 
 // A server which accepts connections, as the kernel completes them
@@ -101,12 +102,13 @@ protected:
   }
 
   FakePMark pmark;
+  XrdSecEntity user;
   Listener one, two;
 };
 
 TEST_F(PMarkManagerTest, MarksEachSocketOfTheTransfer)
 {
-  PMarkManager manager(&pmark, 144, "/file", TPC::TpcType::Pull);
+  PMarkManager manager(&pmark, user, 144, "/file", TPC::TpcType::Pull);
   int probe = Connect(manager, one);
   manager.beginPMarks();
   EXPECT_EQ(pmark.begun, Ports{}); // This one is not for the transfer
@@ -129,7 +131,7 @@ TEST_F(PMarkManagerTest, MarksEachSocketOfTheTransfer)
 TEST_F(PMarkManagerTest, SkipsOnlyTheSocketThatIsRefused)
 {
   // A redirector in the local domain and a data server outside of it
-  PMarkManager manager(&pmark, 144, "/file", TPC::TpcType::Push);
+  PMarkManager manager(&pmark, user, 144, "/file", TPC::TpcType::Push);
   pmark.refused = {one.Port()};
   manager.startTransfer();
   int a = Connect(manager, one), b = Connect(manager, two);
@@ -147,7 +149,7 @@ TEST_F(PMarkManagerTest, SkipsOnlyTheSocketThatIsRefused)
 
 TEST_F(PMarkManagerTest, ForgetsASocketThatClosesBeforeItsMark)
 {
-  PMarkManager manager(&pmark, 144, "/file", TPC::TpcType::Pull);
+  PMarkManager manager(&pmark, user, 144, "/file", TPC::TpcType::Pull);
   manager.startTransfer();
   int first = Connect(manager, one);
   Close(manager, first);
@@ -161,9 +163,9 @@ TEST_F(PMarkManagerTest, ForgetsASocketThatClosesBeforeItsMark)
 
 TEST_F(PMarkManagerTest, MarksNothingWithoutATag)
 {
-  PMarkManager manager(&pmark, -1, "/file", TPC::TpcType::Pull);
+  PMarkManager manager(&pmark, user, -1, "/file", TPC::TpcType::Pull);
   EXPECT_FALSE(manager.isEnabled());
-  EXPECT_FALSE(PMarkManager(nullptr, 144, "/file", TPC::TpcType::Pull).isEnabled());
+  EXPECT_FALSE(PMarkManager(nullptr, user, 144, "/file", TPC::TpcType::Pull).isEnabled());
   manager.startTransfer();
   manager.beginPMarks();
   EXPECT_EQ(Ports{}, pmark.begun);
@@ -171,7 +173,7 @@ TEST_F(PMarkManagerTest, MarksNothingWithoutATag)
 
 TEST_F(PMarkManagerTest, WaitsUntilTheSocketIsConnected)
 {
-  PMarkManager manager(&pmark, 144, "/file", TPC::TpcType::Pull);
+  PMarkManager manager(&pmark, user, 144, "/file", TPC::TpcType::Pull);
   manager.startTransfer();
   int slow = socket(AF_INET, SOCK_STREAM, 0);
   manager.addFd(slow, one.Addr());
@@ -184,4 +186,19 @@ TEST_F(PMarkManagerTest, WaitsUntilTheSocketIsConnected)
   EXPECT_EQ(Ports({two.Port(), one.Port()}), pmark.begun);
   Close(manager, slow);
   Close(manager, fast);
+}
+
+TEST_F(PMarkManagerTest, PassesTheUserThatAskedForTheCopy)
+{
+  char name[] = "alice", vorg[] = "atlas", role[] = "production";
+  user.name = name;
+  user.vorg = vorg;
+  user.role = role;
+  PMarkManager manager(&pmark, user, 144, "/file", TPC::TpcType::Pull);
+  manager.startTransfer();
+  int fd = Connect(manager, one);
+  manager.beginPMarks();
+  EXPECT_EQ(Ports{one.Port()}, pmark.begun); // The address is that of the peer
+  EXPECT_EQ("alice atlas production", pmark.lastUser);
+  Close(manager, fd);
 }

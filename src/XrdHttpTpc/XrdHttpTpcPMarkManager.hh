@@ -66,11 +66,12 @@ public:
 
   /**
    * @param pmark the flow marking, or nullptr if it is not configured
+   * @param user the client that asked for the copy, must outlive this object
    * @param sciTag the value of the SciTag header, or -1 if there was none
    * @param resource the path of the local file
    * @param type tells if this server pulls or pushes the file
    */
-  PMarkManager(XrdNetPMark *pmark, int sciTag, const std::string &resource, const TPC::TpcType type);
+  PMarkManager(XrdNetPMark *pmark, const XrdSecEntity &user, int sciTag, const std::string &resource, const TPC::TpcType type);
 
   /**
    * @return true if flow marking can happen i.e the flow marking is enabled in
@@ -119,6 +120,8 @@ private:
   std::map<int,std::unique_ptr<XrdNetPMark::Handle>> mPmarkHandles;
   // The instance of the flow marking functionality
   XrdNetPMark * mPmark;
+  // The client that asked for the copy
+  const XrdSecEntity & mUser;
   // The value of the SciTag header, -1 if there was none
   int mSciTag;
   // The path of the local file

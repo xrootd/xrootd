@@ -32,8 +32,8 @@ PMarkManager::SocketInfo::SocketInfo(int fd, const struct sockaddr * sockP) {
   client.addrInfo = static_cast<XrdNetAddrInfo*>(&netAddr);
 }
 
-PMarkManager::PMarkManager(XrdNetPMark *pmark, int sciTag, const std::string &resource, TPC::TpcType tpcType)
-  : mPmark(pmark), mSciTag(sciTag), mResource(resource), mTransferWillStart(false), mTpcType(tpcType) {}
+PMarkManager::PMarkManager(XrdNetPMark *pmark, const XrdSecEntity &user, int sciTag, const std::string &resource, TPC::TpcType tpcType)
+  : mPmark(pmark), mUser(user), mSciTag(sciTag), mResource(resource), mTransferWillStart(false), mTpcType(tpcType) {}
 
 void PMarkManager::addFd(int fd, const struct sockaddr * sockP) {
   if(isEnabled() && mTransferWillStart) {
@@ -81,6 +81,11 @@ void PMarkManager::beginPMarks() {
       ++it;
       continue;
     }
+    // The peer is the remote server, but the mark can depend on who asked for the copy
+    sockInfo.client.name = mUser.name;
+    sockInfo.client.vorg = mUser.vorg;
+    sockInfo.client.role = mUser.role;
+    sockInfo.client.tident = mUser.tident;
     std::unique_ptr<XrdNetPMark::Handle> handle(mPmark->Begin(sockInfo.client, mResource.c_str(), cgi.c_str(), "http-tpc"));
     if(handle) {
       mPmarkHandles[fd] = std::move(handle);
