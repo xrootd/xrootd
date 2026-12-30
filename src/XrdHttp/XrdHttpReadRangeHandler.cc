@@ -435,6 +435,13 @@ int XrdHttpReadRangeHandler::parseOneRange(char* const str)
 //------------------------------------------------------------------------------
 int XrdHttpReadRangeHandler::rangeFig(const char* const s, bool &set, off_t &val)
 {
+  //----------------------------------------------------------------------------
+  // strtoll() accepts a sign, but a position consists of digits only. With the
+  // sign, "--5" would be a suffix range of -5 bytes.
+  //----------------------------------------------------------------------------
+  if( *s == '-' || *s == '+' )
+    return -1;
+
   char *endptr = (char*)s;
   errno = 0;
   long long int v = strtoll( s, &endptr, 10 );
@@ -502,7 +509,7 @@ void XrdHttpReadRangeHandler::resolveRanges()
         // end is set but not start
         // e.g. -5
         //----------------------------------------------------------------------
-        if( rr.end == 0 )
+        if( rr.end == 0 || filesize_ == 0 )
           continue;
         end = filesize_ -1;
         if( rr.end > filesize_ )
