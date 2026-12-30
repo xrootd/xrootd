@@ -240,7 +240,7 @@ int XrdOuca2x::a2sp(XrdSysError &Eroute, const char *emsg, const char *item,
 
     if (minv < 0) minv = 0;
 
-    if (*val > maxv)
+    if (*val < minv)
        {sprintf(buff, "may not be less than %lld%%", minv);
         Eroute.Emsg("a2x", emsg, item, buff);
         return -1;
