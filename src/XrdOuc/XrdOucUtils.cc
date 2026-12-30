@@ -669,8 +669,8 @@ int XrdOucUtils::GidName(gid_t gID, char *gName, int gNsz, time_t keepT)
        if (glen >= gNsz) glen = 0;
           else strcpy(gName, gEnt->gr_name);
       } else {
-       n = snprintf(gName, gNsz, "%ud", static_cast<unsigned int>(gID));
-       if (n >= gNsz) glen = 0;
+       n = snprintf(gName, gNsz, "%u", static_cast<unsigned int>(gID));
+       glen = (n >= gNsz ? 0 : n);
       }
 
 // Free any allocated buffer and return result
@@ -1434,7 +1434,7 @@ int XrdOucUtils::UidName(uid_t uID, char *uName, int uNsz, time_t keepT)
 //
    rc = getpwuid_r(uID, &pStruct, pBuff, sizeof(pBuff), &pEnt);
    if (rc || !pEnt)
-      {n = snprintf(uName, uNsz, "%ud", static_cast<unsigned int>(uID));
+      {n = snprintf(uName, uNsz, "%u", static_cast<unsigned int>(uID));
        return (n >= uNsz ? 0 : n);
       }
 

@@ -15,6 +15,9 @@
 
 #include <gtest/gtest.h>
 
+#include <grp.h>
+#include <pwd.h>
+
 TEST(UtilsTest, JoinUrlAddsOneSlashBetweenParts)
 {
   EXPECT_EQ(XrdOucUtils::JoinUrl("https://example.org", "/api/v1"),
@@ -603,4 +606,27 @@ TEST(UtilsTest, CheckExportPathRefusesAPathThatIsNotAbsolute)
 {
   EXPECT_EQ(Checked("data/file"), "refused");
   EXPECT_EQ(Checked(""), "refused");
+}
+
+// Files of containers and of remote file systems often have such an owner
+TEST(UtilsTest, UidNameReturnsTheNumberOfAUserWithoutAName)
+{
+  uid_t uid = 2000000000;
+  while (getpwuid(uid)) uid++;
+  char name[32];
+  const std::string number = std::to_string(uid);
+  EXPECT_EQ(XrdOucUtils::UidName(uid, name, sizeof(name)), (int)number.size());
+  EXPECT_EQ(name, number);
+  EXPECT_EQ(XrdOucUtils::UidName(uid, name, number.size()), 0);
+}
+
+TEST(UtilsTest, GidNameReturnsTheNumberOfAGroupWithoutAName)
+{
+  gid_t gid = 2000000000;
+  while (getgrgid(gid)) gid++;
+  char name[32];
+  const std::string number = std::to_string(gid);
+  EXPECT_EQ(XrdOucUtils::GidName(gid, name, sizeof(name)), (int)number.size());
+  EXPECT_EQ(name, number);
+  EXPECT_EQ(XrdOucUtils::GidName(gid, name, number.size()), 0);
 }
