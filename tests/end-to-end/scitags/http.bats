@@ -50,8 +50,12 @@ setup_file() {
         start_server dst http.cfg http-tpc.cfg pmark.cfg
         printf 'tpc.fixed_route true\n' > "$BATS_FILE_TMPDIR/route.cfg"
         start_server route http.cfg http-tpc.cfg pmark.cfg "$BATS_FILE_TMPDIR/route.cfg"
+        start_server tlsdst http.cfg tls.cfg https-tpc.cfg pmark.cfg
+        export FIREFLY_PORT=$SRCFLY_PORT
+        start_server tlssrc http.cfg tls.cfg https-tpc.cfg pmark.cfg
         export FIREFLY_PORT=$saved
         cp "$REF" "$SRC_DATA/ref.dat"
+        cp "$REF" "$TLSSRC_DATA/ref.dat"
     fi
 
     # noscitag marks from the configured default and ignores a SciTag header.
@@ -96,7 +100,7 @@ setup() {
 }
 
 teardown() {
-    # The source of the test with an address that does not answer
+    # The source of a test that needs its own
     if [[ -n "${HELPER_PID:-}" ]]; then
         kill "$HELPER_PID" 2>/dev/null || true
     fi
@@ -124,6 +128,48 @@ http_push() {
         -H "Destination: http://127.0.0.1:${DST_PORT}${dest}" \
         "$@" \
         "http://127.0.0.1:${SRC_PORT}${src}"
+}
+
+# xrdcp_tpc <pull|push> <source URL> <dest URL>
+#
+# Third-party copy with xrdcp, which adds the SciTag header to the COPY.
+xrdcp_tpc() {
+    local mode=(-T only)
+
+    [[ "$1" == push ]] && mode=(-T push only)
+    XRD_PLUGINCONFDIR="$SETUP_DIR/client-plugins" \
+    XRD_HTTPCERTFILE="$CREDENTIALS/ca.pem" \
+    XRD_HTTPCLIENTCERTFILE="$CREDENTIALS/client.crt" \
+    XRD_HTTPCLIENTKEYFILE="$CREDENTIALS/client.key" \
+        xrdcp --header 'SciTag: 144' "${mode[@]}" "$2" "$3"
+}
+
+# check_xrdcp_tpc <pull|push> <source> <dest>
+#
+# Copy between the two named servers. Only the server that gets the COPY sends
+# fireflies, for its socket to the other one.
+check_xrdcp_tpc() {
+    local mode=$1 src=$2 dest=$3 path="/t${BATS_TEST_NUMBER}.dat"
+    local src_off dst_off scheme=HTTP src_url dst_url src_port dst_port data
+
+    require_plugin libXrdHttpTPC
+    require_plugin libXrdClHttp
+    [[ "$src" == TLS* ]] && scheme=HTTPS
+    src_url="${src}_${scheme}" dst_url="${dest}_${scheme}"
+    src_port="${src}_PORT" dst_port="${dest}_PORT" data="${dest}_DATA"
+    src_off=$(firefly_offset "$SRCFLY_RECORDS")
+    dst_off=$(firefly_offset "$DSTFLY_RECORDS")
+    run -0 xrdcp_tpc "$mode" "${!src_url}//ref.dat" "${!dst_url}/$path"
+    run -0 cmp "$REF" "${!data}$path"
+    if [[ "$mode" == pull ]]; then
+        firefly_check "$DSTFLY_RECORDS" "$dst_off" 2 16 1 sent "$SIZE" \
+            --src-port "${!src_port}" --afi loopback --socket --application http-put
+        firefly_unchanged "$SRCFLY_RECORDS" "$src_off"
+    else
+        firefly_check "$SRCFLY_RECORDS" "$src_off" 2 16 1 sent "$SIZE" \
+            --dst-port "${!dst_port}" --afi loopback --socket --application http-get
+        firefly_unchanged "$DSTFLY_RECORDS" "$dst_off"
+    fi
 }
 
 @test "a GET with SciTag 144 counts the file in usage.sent" {
@@ -316,6 +362,45 @@ http_push() {
     firefly_check "$SRCFLY_RECORDS" "$src_off" 2 16 1 sent "$SIZE" \
         --dst-port "$DST_PORT" --socket --application http-get
     firefly_unchanged "$DSTFLY_RECORDS" "$dst_off"
+}
+
+@test "an xrdcp pull with a SciTag header is marked by the active server" {
+    check_xrdcp_tpc pull SRC DST
+}
+
+@test "an xrdcp push with a SciTag header is marked by the source server" {
+    check_xrdcp_tpc push SRC DST
+}
+
+@test "an HTTPS pull with a SciTag header is marked by the active server" {
+    check_xrdcp_tpc pull TLSSRC TLSDST
+}
+
+@test "an HTTPS push with a SciTag header is marked by the source server" {
+    check_xrdcp_tpc push TLSSRC TLSDST
+}
+
+@test "a pull from a source that redirects marks both connections" {
+    local off port dest="/t${BATS_TEST_NUMBER}.dat"
+
+    require_plugin libXrdHttpTPC
+    python3 "$BATS_TEST_DIRNAME/redirecting-source.py" \
+        "http://127.0.0.1:${SRC_PORT}" port 3>&- 4>&- &
+    HELPER_PID=$!
+    wait_for 10 test -s port
+    port=$(<port)
+    off=$(firefly_offset "$DSTFLY_RECORDS")
+    run -0 curl --silent --show-error -X COPY -H 'SciTag: 144' \
+        -H "Source: http://127.0.0.1:${port}/ref.dat" \
+        "http://127.0.0.1:${DST_PORT}${dest}"
+    assert_output --partial 'success'
+    run -0 cmp "$REF" "$DST_DATA$dest"
+    # The first connection carries only the redirect, the second one the file
+    firefly_check "$DSTFLY_RECORDS" "$off" 2 16 2 sent "$SIZE" \
+        --sum --socket --application http-put
+    run -0 firefly_dump "$DSTFLY_RECORDS" "$off"
+    assert_output --partial "\"src-port\":${port},"
+    assert_output --partial "\"src-port\":${SRC_PORT},"
 }
 
 @test "a later GET on an unmarked connection carries the SciTag" {
