@@ -5,6 +5,7 @@ add_unit_tests(
     XrdOucStream.cc
     XrdOucString.cc
     XrdOucUtils.cc
+    XrdOuca2x.cc
   LIBRARIES
     XrdUtils
 )
