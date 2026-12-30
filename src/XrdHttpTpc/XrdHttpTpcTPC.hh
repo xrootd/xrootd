@@ -58,7 +58,6 @@ public:
     static constexpr std::string_view OSS_TASK_OPAQUE = "oss.task=httptpc";
 private:
 
-    static int sockopt_callback(void * clientp, curl_socket_t curlfd, curlsocktype purpose);
     static int opensocket_callback(void *clientp,
                                    curlsocktype purpose,
                                    struct curl_sockaddr *address);
@@ -71,7 +70,7 @@ private:
 
         TPCLogRecord(XrdHttpExtReq &req, const TpcType tpcType)
           : bytes_transferred(-1), status(-1), tpc_status(-1), streams(1), isIPv6(false),
-            allow_local(false), allow_private(false), mReq(req), pmarkManager(mReq, tpcType), mTpcType(tpcType)
+            allow_local(false), allow_private(false), mReq(req), pmarkManager(req.pmark, req.GetSecEntity(), req.mSciTag, req.resource, tpcType), mTpcType(tpcType)
         {
           gettimeofday(&begT, 0); // Set effective start time
           SetLocalURL(req);

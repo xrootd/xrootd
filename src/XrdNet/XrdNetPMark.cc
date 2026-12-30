@@ -28,39 +28,19 @@
 /* specific prior written permission of the institution or contributor.       */
 /******************************************************************************/
 
-#include <stdlib.h>
-#include <string.h>
-  
 #include "XrdNet/XrdNetPMark.hh"
+#include "XrdNet/XrdNetPMarkCgi.hh"
 
 /******************************************************************************/
 /*                                 g e t E A                                  */
 /******************************************************************************/
-  
+
 bool XrdNetPMark::getEA(const char *cgi, int &ecode, int &acode)
 {
+   int flow;
+   bool isTag = XrdNetPMarkCgi::getFlow(cgi, flow);
 
-  ecode = acode = 0;
-// If we have cgi, see if we can extract rge codes from there
-//
-  if (cgi) {
-    const char *stP = strstr(cgi, "scitag.flow=");
-    if (stP) {
-      char *eol;
-      int eacode = strtol(stP + 12, &eol, 10);
-      if (*eol == '&' || *eol == 0) {
-        if (eacode >= XrdNetPMark::minTotID && eacode <= XrdNetPMark::maxTotID) {
-          ecode = eacode >> XrdNetPMark::btsActID;
-          acode = eacode & XrdNetPMark::mskActID;
-        }
-        // According to the specification, if the provided scitag.flow has an incorrect value
-        // the packets will be marked with a scitag = 0
-        return true;
-      }
-    }
-  }
-
-   // No go
-   //
-   return false;
+   ecode = flow >> btsActID;
+   acode = flow & mskActID;
+   return isTag;
 }

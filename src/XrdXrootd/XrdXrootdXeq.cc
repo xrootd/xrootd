@@ -29,6 +29,7 @@
 
 #include <cctype>
 #include <cstdio>
+#include <cstring>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -42,6 +43,8 @@
 #include "XrdSys/XrdSysPlatform.hh"
 #include "XrdSys/XrdSysTimer.hh"
 #include "XrdCks/XrdCksData.hh"
+#include "XrdNet/XrdNetPMarkCfg.hh"
+#include "XrdNet/XrdNetPMarkCgi.hh"
 #include "XrdOuc/XrdOucCloneSeg.hh"
 #include "XrdOuc/XrdOucEnv.hh"
 #include "XrdOuc/XrdOucReqID.hh"
@@ -382,12 +385,11 @@ int XrdXrootdProtocol::do_Bind()
    clientPV = pp->clientPV;
    XrdLinkCtl::RegisterCloseRequestCb(Link, this, &CloseRequestCb, (void*)this);
 
-// Check if we need to enable packet marking for this stream
+// Check if we need to enable flow marking for this stream
 //
-   if (pp->pmDone)
-      {pmDone = true;
-       if (pp->pmHandle) pmHandle = PMark->Begin(*(Link->AddrInfo()),
-                                                 *(pp->pmHandle), Link->ID);
+   if (PMark)
+      {pMarks = pp->getPMarks(true);
+       pMarks->AddPath(i, *(Link->AddrInfo()), Link->ID);
       }
 
 // Document the bind
@@ -694,7 +696,8 @@ int XrdXrootdProtocol::do_Close()
 // checksum errors exist do a forced close. This will trigger POSC or a restore.
 //
    if (fp->pgwFob && !do_PgClose(fp, rc))
-      {FTab->Del((Monitor.Files() ? Monitor.Agent : 0), fh.handle, true);
+      {if (fp->pmFlow) pMarks->Close(fp->pmFlow);
+       FTab->Del((Monitor.Files() ? Monitor.Agent : 0), fh.handle, true);
        numFiles--;
        return rc;
       }
@@ -735,6 +738,11 @@ int XrdXrootdProtocol::do_Close()
    if (SFS_OK != rc)
       retval = fsError(rc, 0, fp->XrdSfsp->error, 0, 0,
                        fp, XrdXrootdMonStatERR::errClose);
+
+// The data of the file has been transferred. A deferred close can still take
+// long, but it is not part of the network flow.
+//
+   if (fp->pmFlow) pMarks->Close(fp->pmFlow);
 
 // Delete the file from the file table. If the file object is deleted then it
 // will unlock the file In all cases, final monitoring records will be produced.
@@ -1518,11 +1526,46 @@ int XrdXrootdProtocol::do_OffloadIO()
 }
 
 /******************************************************************************/
+/*                            g e t P M a r k s                               */
+/******************************************************************************/
+
+// The object is created by the first open or by the first bind, whichever is
+// earlier. These run in different threads, so the streamMutex of the login
+// stream protects the pointer. do_Bind() already holds it (isLocked is true).
+
+std::shared_ptr<XrdXrootdPMarks> XrdXrootdProtocol::getPMarks(bool isLocked)
+{
+   static_assert(XrdXrootdPMarks::maxPaths == maxStreams,
+                 "each stream needs a flow marking path");
+
+   if (!isLocked) streamMutex.Lock();
+   if (!pMarks)
+      {pMarks = std::make_shared<XrdXrootdPMarks>();
+       pMarks->AddPath(0, *(Link->AddrInfo()), Link->ID);
+      }
+   std::shared_ptr<XrdXrootdPMarks> marks = pMarks;
+   if (!isLocked) streamMutex.UnLock();
+   return marks;
+}
+
+/******************************************************************************/
 /*                               d o _ O p e n                                */
 /******************************************************************************/
 
 namespace
 {
+// The control connection of a third-party copy opens the file with the CGI key
+// tpc.stage, value copy. Text in another value does not count.
+//
+bool isCopyOpen(const char *opaque)
+{
+   const char *stage;
+   size_t      len;
+
+   return XrdNetPMarkCgi::FindCgi(opaque, "tpc.stage", stage, len)
+          && len == 4 && !memcmp(stage, "copy", 4);
+}
+
 struct OpenHelper
       {XrdSfsFile        *fp;
        XrdXrootdFile     *xp;
@@ -1842,30 +1885,29 @@ int XrdXrootdProtocol::do_Open()
    memcpy((void *)myResp.fhandle,(const void *)&fhandle,sizeof(myResp.fhandle));
    numFiles++;
 
-// If packet marking is enabled, notify that we have potentially started data.
-// We also need to extend the marking to any associated streams.
+// Mark the flow that will carry this file. Each open is marked on its own, as
+// the files of a connection can belong to different experiments and activities.
+// The control connection of a third-party copy does not move the file, so it
+// has no flow.
 //
-   int eCode, aCode;
-   if (PMark && !pmDone)
-      {streamMutex.Lock();
-       pmDone = true;
-       if ((pmHandle = PMark->Begin(*Client, fn, opaque, AppName)))
-          for (int i = 1; i < maxStreams; i++)
-              {if (Stream[i] && !(Stream[i]->pmDone))
-                  {Stream[i]->pmDone = true;
-                   Stream[i]->pmHandle =
-                       PMark->Begin(*(Stream[i]->Link->AddrInfo()),
-                                    *pmHandle, Stream[i]->Link->ID);
-                  }
-              }
-       streamMutex.UnLock();
+   bool isCopy = isCopyOpen(opaque);
+   if (PMark && !isCopy)
+      xp->pmFlow = getPMarks()->Open(*Client, fn, opaque, AppName, usage == 'w');
 
-       if (pmHandle && Monitor.Logins() && pmHandle->getEA(eCode, aCode))
-          Monitor.Report(eCode, aCode);
-      } else {
-       if (!pmDone  && Monitor.Logins()
-       &&  XrdNetPMark::getEA(opaque, eCode, aCode))
-          {Monitor.Report(eCode, aCode); pmDone = true;}
+// Tell the monitoring about the first mark of the user, also when it is that
+// of a copy. This does not need flow marking.
+//
+   if (!pmDone && Monitor.Logins())
+      {int eCode, aCode;
+       if (xp->pmFlow)
+          {eCode = xp->pmFlow->Experiment();
+           aCode = xp->pmFlow->Activity();
+           pmDone = true;
+          }
+          else if (!PMark) pmDone = XrdNetPMark::getEA(opaque, eCode, aCode);
+          else if (isCopy) pmDone = XrdNetPMarkCfg::getMark(*Client, fn, opaque,
+                                                            eCode, aCode);
+       if (pmDone) Monitor.Report(eCode, aCode);
       }
 
 // Respond (failure is not an option now)
@@ -2715,10 +2757,12 @@ int XrdXrootdProtocol::do_ReadAll()
       {if (IO.Offset >= IO.File->Stats.fSize) return Response.Send();
        if (IO.Offset+IO.IOLen <= IO.File->Stats.fSize)
           {IO.File->Stats.rdOps(IO.IOLen);
+           IO.File->Sent(PathID, IO.IOLen);
            return Response.Send(IO.File->mmAddr+IO.Offset, IO.IOLen);
           }
        xframt = IO.File->Stats.fSize -IO.Offset;
        IO.File->Stats.rdOps(xframt);
+       IO.File->Sent(PathID, xframt);
        return Response.Send(IO.File->mmAddr+IO.Offset, xframt);
       }
 
@@ -2727,7 +2771,9 @@ int XrdXrootdProtocol::do_ReadAll()
    if (IO.Mode == XrdXrootd::IOParms::useSF)
       {IO.File->Stats.rdOps(IO.IOLen);
        if (IO.File->fdNum >= 0)
-          return Response.Send(IO.File->fdNum, IO.Offset, IO.IOLen);
+          {IO.File->Sent(PathID, IO.IOLen);
+           return Response.Send(IO.File->fdNum, IO.Offset, IO.IOLen);
+          }
        rc = IO.File->XrdSfsp->SendData((XrdSfsDio *)this, IO.Offset, IO.IOLen);
        if (rc == SFS_OK)
           {if (!IO.IOLen)    return 0;
@@ -2748,6 +2794,7 @@ int XrdXrootdProtocol::do_ReadAll()
 //
    IO.File->Stats.rdOps(IO.IOLen);
    do {if ((xframt = IO.File->XrdSfsp->read(IO.Offset, buff, Quantum)) <= 0) break;
+       IO.File->Sent(PathID, xframt);
        if (xframt >= IO.IOLen) return Response.Send(buff, xframt);
        if (Response.Send(kXR_oksofar, buff, xframt) < 0) return -1;
        IO.Offset += xframt; IO.IOLen -= xframt;
@@ -2909,6 +2956,17 @@ int XrdXrootdProtocol::do_ReadV()
    Qleft = Quantum; buffp = argp->buff; rvSeq++;
    rdVBeg = rdVNow = 0; rdVXfr = rdVAmt = 0;
 
+// A response can hold data of several files and a file can need several of them.
+// So count the data of each file for its flow when a response has been sent.
+//
+   int rdVSent = 0;
+   auto CountSent = [&](int rdVEnd)
+        {for (; rdVSent < rdVEnd; rdVSent++)
+             {XrdXrootdFile *fP = FTab->Get(rdVec[rdVSent].info);
+              if (fP) fP->Sent(PathID, rdVec[rdVSent].size);
+             }
+        };
+
 // Now run through the elements
 //
    for (i = 0; i < rdVecNum; i++)
@@ -2940,6 +2998,7 @@ int XrdXrootdProtocol::do_ReadV()
                }
             if (Response.Send(kXR_oksofar,argp->buff,Quantum-Qleft) < 0)
                return -1;
+            CountSent(i);
             Qleft = Quantum;
             buffp = argp->buff;
             rdVNow = i; rdVXfr += rdVAmt; rdVAmt = 0;
@@ -2968,7 +3027,10 @@ int XrdXrootdProtocol::do_ReadV()
 
 // All done, return result of the last segment or just zero
 //
-   return (Quantum != Qleft ? Response.Send(argp->buff, Quantum-Qleft) : 0);
+   if (Quantum == Qleft) return 0;
+   k = Response.Send(argp->buff, Quantum-Qleft);
+   if (k >= 0) CountSent(rdVBreak);
+   return k;
 }
 
 /******************************************************************************/
@@ -3395,6 +3457,7 @@ int XrdXrootdProtocol::do_Write()
 //
    IO.IOLen  = Request.header.dlen;
               n2hll(Request.write.offset, IO.Offset);
+   IO.PgLen  = 0;
    pathID   = static_cast<int>(Request.write.pathid);
 
 // Find the file object. We will drain socket data on the control path only!
@@ -3497,6 +3560,7 @@ int XrdXrootdProtocol::do_WriteAll()
                 }
              return rc;
             }
+         IO.File->Received(PathID, Quantum);
          if ((rc = IO.File->XrdSfsp->write(IO.Offset, argp->buff, Quantum)) < 0)
             {IO.IOLen  = IO.IOLen-Quantum; IO.EInfo[0] = rc; IO.EInfo[1] = 0;
              return do_WriteNone();
@@ -3525,6 +3589,7 @@ int XrdXrootdProtocol::do_WriteCont()
 
 // Write data that was finaly finished comming in
 //
+   IO.File->Received(PathID, myBlast);
    if ((rc = IO.File->XrdSfsp->write(IO.Offset, argp->buff, myBlast)) < 0)
       {IO.IOLen  = IO.IOLen-myBlast; IO.EInfo[0] = rc; IO.EInfo[1] = 0;
        return do_WriteNone();
@@ -3563,6 +3628,10 @@ int XrdXrootdProtocol::do_WriteNone()
    while(IO.IOLen > 0)
         {rlen = Link->Recv(buff, blen, readWait);
          if (rlen  < 0) return Link->setEtext("link read error");
+         if (IO.File)
+            IO.File->Received(PathID, !IO.PgLen ? rlen
+                              : XrdXrootdPMarks::PageData(IO.PgOff,
+                                           IO.PgLen - IO.IOLen, rlen));
          IO.IOLen -= rlen;
          if (rlen < blen)
             {myBlen   = 0;
@@ -3651,6 +3720,7 @@ int XrdXrootdProtocol::do_WriteSpan()
 //
    IO.IOLen  = Request.header.dlen;
               n2hll(Request.write.offset, IO.Offset);
+   IO.PgLen  = 0;
 
 // Find the file object. We will only drain socket data on the control path.
 //                                                                             .
@@ -3673,6 +3743,7 @@ int XrdXrootdProtocol::do_WriteSpan()
 
 // Write data that was already read
 //
+   IO.File->Received(PathID, myBlast);
    if ((rc = IO.File->XrdSfsp->write(IO.Offset, myBuff, myBlast)) < 0)
       {IO.IOLen  = IO.IOLen-myBlast; IO.EInfo[0] = rc; IO.EInfo[1] = 0;
        return do_WriteNone();
@@ -3853,6 +3924,7 @@ do{if (IO.IOLen > 0)
 // We need to write out what we have.
 //
    wrVNum = vNow - wvInfo->vBeg;
+   IO.File->Received(PathID, myBlast);
    xfrSZ = IO.File->XrdSfsp->writev(&(wvInfo->wrVec[wvInfo->vBeg]), wrVNum);
    TRACEP(FSIO,"fh=" <<wvInfo->curFH <<" writeV " << xfrSZ <<':' <<wrVNum);
    if (xfrSZ != myBlast) break;
@@ -3928,6 +4000,7 @@ int XrdXrootdProtocol::SendFile(int fildes)
 
 // Send off the data
 //
+   IO.File->Sent(PathID, IO.IOLen);
    IO.IOLen = Response.Send(fildes, IO.Offset, IO.IOLen);
    return IO.IOLen;
 }
@@ -3949,6 +4022,7 @@ int XrdXrootdProtocol::SendFile(XrdOucSFVec *sfvec, int sfvnum)
 
 // Send off the data
 //
+   IO.File->Sent(PathID, xframt);
    if (xframt) IO.IOLen = Response.Send(sfvec, sfvnum, xframt);
       else {IO.IOLen = 0; Response.Send();}
    return IO.IOLen;

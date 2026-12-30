@@ -246,7 +246,7 @@ int XrdXrootdProtocol::Configure(char *parms, XrdProtocol_Config *pi)
    if (rdf && Config(rdf)) return 0;
    if (pi->DebugON) XrdXrootdTrace.What = TRACE_ALL;
 
-// Initialize the packet marking framework if configured. We do that here as
+// Initialize the flow marking framework if configured. We do that here as
 // nothing else following this code can fail but we can so be consistent.
 //
    bool bad = false;

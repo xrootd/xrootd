@@ -15,6 +15,7 @@ target_sources(XrdUtils
     XrdNetMsg.cc        XrdNetMsg.hh
     XrdNetPMark.cc      XrdNetPMark.hh
     XrdNetPMarkCfg.cc   XrdNetPMarkCfg.hh
+    XrdNetPMarkCgi.cc   XrdNetPMarkCgi.hh
     XrdNetPMarkFF.cc    XrdNetPMarkFF.hh
     XrdNetRefresh.cc    XrdNetRefresh.hh
     XrdNetRegistry.cc   XrdNetRegistry.hh

@@ -126,7 +126,7 @@ const char *XrdOucTPC::cgiC2Dst(const char *cKey, const char *xSrc,
 
 // All done
 //
-   return (n > Blen ? "!Unable to generate full cgi." : Buff);
+   return (n >= Blen ? "!Unable to generate full cgi." : Buff);
 }
 
 /******************************************************************************/
@@ -158,7 +158,7 @@ const char *XrdOucTPC::cgiC2Src(const char *cKey, const char *xDst, int xTTL,
 
 // All done
 //
-   return (n > Blen ? "!Unable to generate full cgi." : Buff);
+   return (n >= Blen ? "!Unable to generate full cgi." : Buff);
 }
 
 /******************************************************************************/
@@ -180,7 +180,7 @@ const char *XrdOucTPC::cgiD2Src(const char *cKey, const char *cOrg,
 
 // All done
 //
-   return (n > Blen ? "!Unable to generate full cgi." : Buff);
+   return (n >= Blen ? "!Unable to generate full cgi." : Buff);
 }
 
 /******************************************************************************/

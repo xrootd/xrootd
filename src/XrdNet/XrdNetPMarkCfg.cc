@@ -40,6 +40,7 @@
 
 #include "XrdNet/XrdNetMsg.hh"
 #include "XrdNet/XrdNetPMarkCfg.hh"
+#include "XrdNet/XrdNetPMarkCgi.hh"
 #include "XrdNet/XrdNetPMarkFF.hh"
 #include "XrdNet/XrdNetUtils.hh"
 #include "XrdOuc/XrdOuca2x.hh"
@@ -121,7 +122,9 @@ const char   *myDomain   = "";
 ExpInfo      *expDflt = 0;
 
 char         *ffDest  = 0;
-int           ffEcho  = 0;
+int           ffEcho  = 0;      // Seconds between ongoing messages, 0 for none
+static
+const  int    ffEchoMin = 60;   // The least that the specification allows
 static
 const  int    ffPORT  = 10514;  // The default port
 int           ffPortD = 0;      // The dest  port to use
@@ -161,6 +164,8 @@ struct CfgInfo
       };
 
 CfgInfo      *Cfg = 0;
+
+bool Admitted(XrdSecEntity &client);
 }
 using namespace XrdNetPMarkConfig;
 
@@ -183,20 +188,9 @@ XrdNetPMark::Handle *XrdNetPMarkCfg::Begin(XrdSecEntity &client,
 
 // If we need to screen out domains, do that
 //
-   if (chkDom)
-      {XrdNetAddrInfo &addrInfo = *client.addrInfo;
-       char domType = (addrInfo.isPrivate() ? domLcl : domRmt);
-       if (domType == domRmt && *myDomain)
-          {const char *urName = addrInfo.Name();
-           if (urName && XrdNetAddrInfo::isHostName(urName))
-              {const char *dot = index(urName, '.');
-               if (dot && !strcmp(dot+1, myDomain)) domType = domLcl;
-              }
-          }
-       if (domType != chkDom)
-          {DBGID(client.tident, "Skipping sending flow info; unwanted domain");
-           return 0;
-          }
+   if (!Admitted(client))
+      {DBGID(client.tident, "Skipping sending flow info; unwanted domain");
+       return 0;
       }
 
 // Now get the experiment and activity code. If we can't get at least the
@@ -209,18 +203,15 @@ XrdNetPMark::Handle *XrdNetPMarkCfg::Begin(XrdSecEntity &client,
 
 // Obtain the appname overridefrom the cgi
 //
-   if (cgi)                        // 01234567890123
-      {const char *apP = strstr(cgi, "pmark.appname=");
-       if (apP)
-          {apP += 14;
-           const char* aP = apP;
-           while(*aP && *aP != '&') aP++;
-           int apLen = aP - apP;
-           if (apLen > 0)
-              {altApp = "";
-               altApp.insert(apP, 0, apLen);
-               app = altApp.c_str();
-              }
+   if (cgi)
+      {const char *apP = 0;
+       size_t apLen = 0;
+       // The name is the key. note=pmark.appname=other is not this parameter,
+       // and the last one wins, as it does for scitag.flow.
+       if (XrdNetPMarkCgi::FindCgi(cgi, "pmark.appname", apP, apLen) && apLen)
+          {altApp = "";
+           altApp.insert(apP, 0, static_cast<int>(apLen));
+           app = altApp.c_str();
           }
       }
 
@@ -228,6 +219,47 @@ XrdNetPMark::Handle *XrdNetPMarkCfg::Begin(XrdSecEntity &client,
 //
    XrdNetPMark::Handle handle(app, eCode, aCode);
    return Begin(*client.addrInfo, handle, client.tident);
+}
+
+/******************************************************************************/
+/*                              A d m i t t e d                               */
+/******************************************************************************/
+
+bool XrdNetPMarkConfig::Admitted(XrdSecEntity &client)
+{
+   if (!chkDom) return true;
+
+   XrdNetAddrInfo &addrInfo = *client.addrInfo;
+   char domType = (addrInfo.isPrivate() ? domLcl : domRmt);
+   if (domType == domRmt && *myDomain)
+      {const char *urName = addrInfo.Name();
+       if (urName && XrdNetAddrInfo::isHostName(urName))
+          {const char *dot = index(urName, '.');
+           if (dot && !strcmp(dot+1, myDomain)) domType = domLcl;
+          }
+      }
+   return domType == chkDom;
+}
+
+/******************************************************************************/
+/*                               g e t M a r k                                */
+/******************************************************************************/
+
+bool XrdNetPMarkCfg::getMark(XrdSecEntity &client, const char *path,
+                             const char *cgi, int &ecode, int &acode)
+{
+   ecode = acode = 0;
+   if (!Admitted(client)) return false;
+   if (!getCodes(client, path, cgi, ecode, acode)) return false;
+
+// Begin() emits only a valid mark, and only when firefly is on
+//
+   XrdNetPMark::Handle handle(0, ecode, acode);
+   if (!(handle.Valid() && useFFly))
+      {ecode = acode = 0;
+       return false;
+      }
+   return true;
 }
 
 /******************************************************************************/
@@ -262,6 +294,25 @@ XrdNetPMark::Handle *XrdNetPMarkCfg::Begin(XrdNetAddrInfo      &addrInfo,
 
 // All done, nothing will be pmarked
 //
+   return 0;
+}
+
+/******************************************************************************/
+/*                                 S t a r t                                  */
+/******************************************************************************/
+
+XrdNetPMark::Handle *XrdNetPMarkCfg::Start(XrdNetAddrInfo      &addrInfo,
+                                           XrdNetPMark::Handle &mark,
+                                           const Usage         &usage,
+                                           bool                 fromClient,
+                                           const char          *tident)
+{
+   if (!mark.Valid() || !useFFly) return 0;
+
+   XrdNetPMarkFF *pmFF = new XrdNetPMarkFF(mark, tident, usage, fromClient);
+   if (pmFF->Start(addrInfo)) return pmFF;
+   delete pmFF;
+   eDest->Emsg("PMark_Start", "Unable to start pmark for session", tident);
    return 0;
 }
 
@@ -392,7 +443,7 @@ XrdNetPMark *XrdNetPMarkCfg::Config(XrdSysError *eLog, XrdScheduler *sched,
                           " domain check restricted to IP address type!");
       }
 
-// Finally, we are done. Return the packet markling stub.
+// Finally, we are done. Return the flow marking stub.
 //
    return new XrdNetPMarkCfg;
 }
@@ -475,10 +526,10 @@ bool XrdNetPMarkCfg::ConfigDefs()
       {useDefs = false; useFFly = false;
        if (useSTag)
           {eDest->Say("Config warning: No experiments referenced; "
-                      "packet marking restricted to scitagged url's!");
+                      "flow marking restricted to scitagged url's!");
           } else {
            eDest->Say("Config warning: No experiments referenced and scitags "
-                      "not enabled; packet marking has been disabled!");
+                      "not enabled; flow marking has been disabled!");
            useFFly = false;
           }
       } else if (!aOK)
@@ -780,7 +831,7 @@ bool XrdNetPMarkCfg::getCodes(XrdSecEntity &client, const char *path,
 //
    if (useSTag && cgi && XrdNetPMark::getEA(cgi, ecode, acode)) return true;
 
-// If we can use the definitions (i.e. in error) return w/o packet marking
+// If we can use the definitions (i.e. in error) return w/o flow marking
 //
    if (!useDefs) return false;
 
@@ -797,7 +848,7 @@ bool XrdNetPMarkCfg::getCodes(XrdSecEntity &client, const char *path,
       {std::map<std::string, ExpInfo*>::iterator itV;
        char voBuff[256];
        const char *VO = Extract(client.vorg, voBuff, sizeof(voBuff));
-       if (VO && (itV = v2eMap.find(std::string(client.vorg))) != v2eMap.end())
+       if (VO && (itV = v2eMap.find(std::string(VO))) != v2eMap.end())
           expP = itV->second;
       }
 
@@ -805,7 +856,7 @@ bool XrdNetPMarkCfg::getCodes(XrdSecEntity &client, const char *path,
 //
    if (!expP && expDflt) expP = expDflt;
 
-// If we still have no experiment then fail. We cannot packet mark.
+// If we still have no experiment then fail. We cannot mark the flow.
 //
    if (!expP) return false;
    ecode = expP->Code;
@@ -828,7 +879,7 @@ bool XrdNetPMarkCfg::getCodes(XrdSecEntity &client, const char *path,
        char roBuff[256];
        const char *RO = Extract(client.role, roBuff, sizeof(roBuff));
        if (RO)
-          {itR = expP->r2aMap.find(std::string(client.role));
+          {itR = expP->r2aMap.find(std::string(RO));
            if (itR != expP->r2aMap.end())
               {acode = itR->second.Code;
                return true;
@@ -975,7 +1026,7 @@ int XrdNetPMarkCfg::Parse(XrdSysError *eLog, XrdOucStream &Config)
 //
 // [[no]debug] [defsfile [[no]fail] {<path> | {curl | wget} [tmo] <url>}]
 // [domain {any | local | remote}] [[no]fail] [ffdest <udpdest>]
-// [ffecho <intvl>]
+// [ffecho <intvl>]  -> time between ongoing fireflies, none if < 30s, at least 60s
 // [map2act <ename> {default | {role | user} <name>} <aname>]
 // [map2exp {default | {path <path> | vo <vo>} <ename>}] [[no]trace]
 // [use {[no]flowlabel | flowlabel+ff | [no]firefly | [no]scitag}
@@ -1106,6 +1157,11 @@ do{if (!strcmp("debug", val) || !strcmp("nodebug", val))
           }
        if (XrdOuca2x::a2tm(*eLog,"ffecho interval", val, &ffEcho, 0)) return 1;
        if (ffEcho < 30) ffEcho = 0;
+       if (ffEcho > 0 && ffEcho < ffEchoMin)
+          {eLog->Say("Config warning: pmark ffecho '", val, "' is less than the "
+                     "minimum; using 60 seconds.");
+           ffEcho = ffEchoMin;
+          }
        continue;
       }
 

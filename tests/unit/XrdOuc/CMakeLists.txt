@@ -4,6 +4,7 @@ add_unit_tests(
     XrdOucHashVal.cc
     XrdOucStream.cc
     XrdOucString.cc
+    XrdOucTPC.cc
     XrdOucUtils.cc
   LIBRARIES
     XrdUtils

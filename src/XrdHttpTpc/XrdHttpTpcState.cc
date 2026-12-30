@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <sstream>
 #include <stdexcept>
+#include <strings.h>
 
 #include "XrdVersion.hh"
 #include "XrdHttp/XrdHttpExtHandler.hh"
@@ -16,6 +17,19 @@
 #include "XrdHttp/XrdHttpHeaderUtils.hh"
 
 using namespace TPC;
+
+namespace {
+
+// SciTags specification, section 3.5.2: SciTag on the COPY wins. Then
+// TransferHeaderSciTag is not a header of the data request or the HEAD probe.
+bool KeepTransferHeaderSciTag(const XrdHttpExtReq &req, const std::string &name)
+{
+    if (strcasecmp(name.c_str(), "TransferHeaderSciTag"))
+        return true;
+    return XrdOucTUtils::caseInsensitiveFind(req.headers, "scitag") == req.headers.end();
+}
+
+} // namespace
 
 
 State::~State() {
@@ -105,6 +119,8 @@ void State::SetupHeaders(XrdHttpExtReq &req) {
         }
         // Note: len("TransferHeader") == 14
         if (!strncasecmp(header.c_str(),"transferheader",14)) {
+            if (!KeepTransferHeaderSciTag(req, header))
+                continue;
             std::stringstream ss;
             ss << header.substr(14) << ": " << value;
             list = curl_slist_append(list, ss.str().c_str());
@@ -164,6 +180,8 @@ void State::SetupHeadersForHEAD(XrdHttpExtReq &req) {
     }
     // Note: len("TransferHeader") == 14
     if (!strncasecmp(header.c_str(),"transferheader",14)) {
+      if (!KeepTransferHeaderSciTag(req, header))
+        continue;
       std::stringstream ss;
       ss << header.substr(14) << ": " << value;
       list = curl_slist_append(list, ss.str().c_str());

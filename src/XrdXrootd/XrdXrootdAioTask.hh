@@ -115,7 +115,7 @@ union  {XrdXrootdAioBuff  *finalRead;  // -> A short read indicating EOF
 //
 static const int aioDead = 0x01;      // This aio encountered a fatal link error
 static const int aioHeld = 0x02;      // This aio is recycled but held
-static const int aioPage = 0x04;      // This read is a pgread
+static const int aioPage = 0x04;      // This is a pgread or a pgwrite
 static const int aioRead = 0x08;      // This is a read (i.e. File to Link copy)
 static const int aioSchd = 0x10;      // Next read has been scheduled
 

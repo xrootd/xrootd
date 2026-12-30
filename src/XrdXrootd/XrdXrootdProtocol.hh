@@ -30,6 +30,7 @@
 /******************************************************************************/
  
 #include <cstdlib>
+#include <memory>
 #include <unistd.h>
 #include <sys/types.h>
 
@@ -44,6 +45,7 @@
 #include "Xrd/XrdObject.hh"
 #include "Xrd/XrdProtocol.hh"
 #include "XrdXrootd/XrdXrootdMonitor.hh"
+#include "XrdXrootd/XrdXrootdPMarks.hh"
 #include "XrdXrootd/XrdXrootdReqID.hh"
 #include "XrdXrootd/XrdXrootdResponse.hh"
 #include "XProtocol/XProtocol.hh"
@@ -141,6 +143,8 @@ long long         WVBytes;
 int               EInfo[2];
       };
 int               IOLen;
+int               PgLen;     // Length of a page write, 0 for any other write
+int               PgOff;     // Offset of the page write in its first page
 unsigned short    Flags;
 char              reserved;
 char              Mode;
@@ -180,7 +184,10 @@ static int           Configure(char *parms, XrdProtocol_Config *pi);
        int           getData(gdCallBack   *gdcbP, const char *dtype,
                              struct iovec *iov,   int iovn);
 
-       int           getDump(const char *dtype, int dlen);
+       // Discard data of a file. Count it for the flow of the file, if any. For
+       // a page write, pgOff is the offset of the data in its first page.
+       int           getDump(const char *dtype, int dlen, XrdXrootdFile *fP,
+                             int pgOff=-1);
 
        int           getPathID() {return PathID;}
 
@@ -307,6 +314,7 @@ enum RD_func {RD_chmod = 0, RD_chksum,  RD_dirlist, RD_locate, RD_mkdir,
        int   do_WriteNoneMsg();
        int   do_WriteV();
        int   do_WriteVec();
+       std::shared_ptr<XrdXrootdPMarks> getPMarks(bool isLocked=false);
 
        int   gdDone() override {return do_PgWIO(false);}
 
@@ -406,7 +414,7 @@ static XrdXrootdFileLock    *Locker;    // File lock handler
 static XrdScheduler         *Sched;     // System scheduler
 static XrdBuffManager       *BPool;     // Buffer manager
 static XrdSysError          &eDest;     // Error message handler
-static XrdNetPMark          *PMark;     // Packet marking API
+static XrdNetPMark          *PMark;     // Flow marking API
 static XrdXrootdRedirPI     *RedirPI;   // Redirect plugin
 static const char           *myInst;
 static const char           *TraceID;
@@ -517,10 +525,13 @@ XrdLink                   *Link;
 XrdBuffer                 *argp;
 XrdXrootdFileTable        *FTab;
 XrdXrootdMonitor::User     Monitor;
-XrdNetPMark::Handle       *pmHandle;
+std::shared_ptr<XrdXrootdPMarks> pMarks; // Shared with the bound streams
+XrdXrootdPMarks::FlowP     dumpFlow;     // Flow of the data to be discarded
+int                        dumpLen;      // Length of this data at the start
+int                        dumpOff;      // Offset in the first page or -1
 int                        clientPV; // Protocol version + capabilities
 int                        clientRN; // Release as maj.min.patch (1 byte each).
-bool                       pmDone;   // Packet marking has been enabled
+bool                       pmDone;   // A mark was reported to the monitoring
 char                       reserved[3];
 short                      rdType;
 char                       Status;

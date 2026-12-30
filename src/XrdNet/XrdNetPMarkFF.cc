@@ -30,9 +30,12 @@
 
 #include <cstdint>
 #include <stdio.h>
+#include <set>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <string>
+#include <utility>
 #include <unistd.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -43,7 +46,9 @@
 #include "XrdNet/XrdNetMsg.hh"
 #include "XrdNet/XrdNetPMarkFF.hh"
 #include "XrdNet/XrdNetUtils.hh"
+#include "XrdOuc/XrdOucJson.hh"
 #include "XrdSys/XrdSysError.hh"
+#include "XrdSys/XrdSysPthread.hh"
 #include "XrdSys/XrdSysTrace.hh"
   
 /******************************************************************************/
@@ -93,9 +98,23 @@ const char *ffFmt2 =
   "}"
 "}";
 
-const char *ffApp = ",\"application\":\"%.*s\"";
+const char *ffApp = ",\"application\":%s"; //-> the quoted name
 
 const char *ffEnd = ",\"end-time\":\"%s\"";
+
+// Get the application name as a JSON string, with the quotes. The client can
+// choose the name, thus it can have any character. Bytes that are not UTF-8 are
+// left out. A name whose string is longer than maxLen is cut.
+//
+std::string AppString(const char *appName, size_t maxLen)
+{
+   using json = nlohmann::json;
+   std::string name(appName, strnlen(appName, maxLen)), text;
+
+   while((text = json(name).dump(-1, ' ', true, json::error_handler_t::ignore))
+         .size() > maxLen) name.pop_back();
+   return text;
+}
 }
   
 /******************************************************************************/
@@ -124,18 +143,70 @@ extern const  char  *myHostName;
 using namespace XrdNetPMarkConfig;
 
 /******************************************************************************/
-/*                     T h r e a d   I n t e r f a c e s                      */
+/*                        O n g o i n g   T i m e r                           */
 /******************************************************************************/
-/*
-namespace
+
+// One job sends the ongoing fireflies of all flows. The mutex is held for one
+// firefly at a time, and the destructor of a flow takes it to leave the timer.
+// So a flow, its socket and its usage are valid while we use them.
+
+class XrdNetPMarkFF::Echo : public XrdJob
 {
-void *Refresh(void *carg)
-      {int intvl = *(int *)carg;
-       while(true) {XrdSysTimer::Snooze(intvl); XrdNetPMarkCfg::Ping();}
-      }
-XrdSysMutex ffMutex;
-}
-*/
+public:
+
+void Add(XrdNetPMarkFF *ff)
+        {if (ffEcho <= 0 || !Sched) return;
+         XrdSysMutexHelper mHelp(echoMutex);
+         Insert(ff);
+         if (!isArmed)
+            {isArmed = true;
+             Sched->Schedule((XrdJob *)this, ff->echoTime);
+            }
+        }
+
+void Del(XrdNetPMarkFF *ff)
+        {if (ffEcho <= 0 || !Sched) return;
+         XrdSysMutexHelper mHelp(echoMutex);
+         flows.erase({ff->echoTime, ff});
+        }
+
+void DoIt() override {while(Next()) {}}
+
+static Echo &Timer() {static Echo *echo = new Echo; return *echo;}
+
+private:
+
+     Echo() : XrdJob("pmark ongoing firefly") {}
+
+// The clock has a resolution of a second, so add one to never be early
+//
+void Insert(XrdNetPMarkFF *ff)
+           {ff->echoTime = time(0) + ffEcho + 1;
+            flows.insert({ff->echoTime, ff});
+           }
+
+bool Next()
+         {XrdSysMutexHelper mHelp(echoMutex);
+          if (flows.empty()) return isArmed = false;
+          auto it = flows.begin();
+          if (it->first > time(0))
+             {Sched->Schedule((XrdJob *)this, it->first);
+              return false;
+             }
+          XrdNetPMarkFF *ff = it->second;
+          flows.erase(it);
+          Insert(ff);
+          if (!ff->usage || !ff->usage->endTime)
+             {char utcBuff[40];
+              ff->Emit("ongoing", ff->getUTC(utcBuff, sizeof(utcBuff)), "");
+             }
+          return true;
+         }
+
+XrdSysMutex echoMutex;
+std::set<std::pair<time_t, XrdNetPMarkFF *>> flows; // Ordered by the time
+bool        isArmed = false;                        // The job is scheduled
+};
 
 /******************************************************************************/
 /* Private:                         E m i t                                   */
@@ -148,6 +219,7 @@ bool XrdNetPMarkFF::Emit(const char *state, const char *cT, const char *eT)
    char msgBuff[1024];
 
    SockStats(ss);
+   if (usage) {ss.bRecv = usage->received; ss.bSent = usage->sent;}
 
 // Note that the supplier of the data is the source. Hence, for put requests
 // the client is designated as the source o/w it is the server. So, on a
@@ -155,7 +227,7 @@ bool XrdNetPMarkFF::Emit(const char *state, const char *cT, const char *eT)
 // source (i.e. client) sent. Note the temlate is "usage: recv sent".
 //
    int n;
-   if (appName && !strcmp(appName, "http-put"))
+   if (fromPeer)
       {n = snprintf(msgBuff, sizeof(msgBuff), ffHdr, state, cT, eT,
                              ss.bSent, ss.bRecv, ss.msRTT, ss.usRTT);
       } else {
@@ -171,38 +243,43 @@ bool XrdNetPMarkFF::Emit(const char *state, const char *cT, const char *eT)
 
    memcpy(msgBuff+n, ffTail, ffTailsz+1);
 
+// The collector and the origin do not depend on each other. One that fails gets
+// no more messages about this flow, but the other one still does.
+//
    if (fdOK)
       {DEBUG("Sending pmark s-msg: " <<msgBuff);
-       if (netMsg->Send(msgBuff, n+ffTailsz) < 0)
-          {fdOK = false;
-           return false;
-          }
+       if (netMsg->Send(msgBuff, n+ffTailsz) < 0) fdOK = false;
       }
 
    if (odOK)
       {DEBUG("Sending pmark o-msg: " <<(netMsg ? "=s-msg" : msgBuff));
-       if (netOrg->Send(oDest, *mySad, msgBuff, n+ffTailsz) < 0)
-          {odOK = false;
-           return false;
-          }
+       // The datagram leaves from this end of the data socket. An upload's
+       // JSON names the client as the source; the server still sends from
+       // its own address.
+       int rc = (haveSrc
+                ? netOrg->Send(oDest, *mySad, mySrc, msgBuff, n+ffTailsz)
+                : netOrg->Send(oDest, *mySad, msgBuff, n+ffTailsz));
+       if (rc < 0) odOK = false;
       }
 
-   return true;
+   return fdOK || odOK;
 }
 
 /******************************************************************************/
 /* Private:                       g e t U T C                                 */
 /******************************************************************************/
   
-const char *XrdNetPMarkFF::getUTC(char *utcBuff, int utcBLen)
+const char *XrdNetPMarkFF::getUTC(char *utcBuff, int utcBLen,
+                                  long long when)
 {
    struct timeval tod;
    struct tm utcDT;
    char *bP;
 
-// Get the current time in UTC
+// Get the current time in UTC unless we have been given a time in microseconds
 //
-   gettimeofday(&tod, 0);
+   if (when) {tod.tv_sec = when/1000000; tod.tv_usec = when%1000000;}
+      else gettimeofday(&tod, 0);
    gmtime_r(&tod.tv_sec, &utcDT);
 
 // Format this ISO-style
@@ -217,65 +294,23 @@ const char *XrdNetPMarkFF::getUTC(char *utcBuff, int utcBLen)
 }
 
 /******************************************************************************/
-/*                                  P i n g                                   */
-/******************************************************************************/
-/*
-void XrdNetPMarkCfg::Ping()
-{
-// Tell every registered task to send out a continuation
-//
-   ffMutex.Lock();
-   for (std::set<XdNetPMarkFF*> it = ffTasks.begin(); it!= ffTasks.end(); it++)
-???
-   ffMutex.UnLock();
-}
-*/
-/******************************************************************************/
-/*                              R e g i s t r y                               */
-/******************************************************************************/
-/*
-XrdNetMsg                          *XrdNetPMarkCfg::netMsg  = 0;
-std::set<XrdNetPMarkFF*>            XrdNetPMarkCfg::ffTasks;
-  
-void XrdNetPMarkCfg::Registry(XrdNetPMarkFF *ffobj, bool doadd)
-{
-// Add or delete ityem from task list
-//
-   ffMutex.Lock();
-   if (doadd) ffTasks.insert(ffObj);
-      else    ffTasks.erase(ffObj);
-   ffMutex.UnLock();
-}
-
-// This is firefly so we must get a netmsg object
-//
-   bool aOK;
-   netMsg = new XrdNetMsg(eLog, ffDest, aOK, true);
-   if (!aOK)
-      {eLog->Emsg("Config", "Unable to create UDP tunnel to", ffDest);
-       return 0;
-      }
-
-// If there is an interval, start a thread to handle continuations
-//
-   if (ffIntvl && XrdSysThread::Run(&tid,Refresh,(void *)&ffIntvl,0,"pmark")
-      {eDest->Emsg(epname, errno, "start pmark refresh timer");
-       return 0;
-      }
-*/
-
-/******************************************************************************/
 /*                            D e s t r u c t o r                             */
 /******************************************************************************/
   
 XrdNetPMarkFF::~XrdNetPMarkFF()
 {
+// No more ongoing messages from here on
+//
+   Echo::Timer().Del(this);
+
 // If all is well, emit the closing message
 //
    if (fdOK || odOK)
       {char utcBuff[40], endBuff[80];
        snprintf(endBuff, sizeof(endBuff), ffEnd,
-                         getUTC(utcBuff, sizeof(utcBuff)));
+                         getUTC(utcBuff, sizeof(utcBuff),
+                                (usage ? usage->endTime.load() : 0)));
+       getUTC(utcBuff, sizeof(utcBuff));
        Emit("end", utcBuff, endBuff);
       }
 
@@ -335,11 +370,21 @@ bool XrdNetPMarkFF::Start(XrdNetAddrInfo &addr)
 // Preform app if we need to
 //
    if (!appName) *appInfo = 0;
-      else snprintf(appInfo,sizeof(appInfo),ffApp,sizeof(appInfo)-20,appName);
+      else snprintf(appInfo, sizeof(appInfo), ffApp,
+                    AppString(appName, sizeof(appInfo)-20).c_str());
 
 // Get the file descriptor for the socket
 //
    sockFD = addr.SockFD();
+
+// The origin firefly uses this address as its source, so a download accepted
+// on 127.0.0.2 is not sent from whichever address the kernel would pick.
+//
+   socklen_t srcLen = sizeof(mySrc);
+   memset(&mySrc, 0, sizeof(mySrc));
+   if (!getsockname(sockFD, &mySrc.Addr, &srcLen)
+   && (mySrc.Addr.sa_family == AF_INET || mySrc.Addr.sa_family == AF_INET6))
+      haveSrc = true;
 
 // Obtain connectivity information about the peer and ourselves. We really
 // should obtain our external address and use that but the issue is that
@@ -402,13 +447,12 @@ bool XrdNetPMarkFF::Start(XrdNetAddrInfo &addr)
       }
 
 // Note that by convention FF packets the supplier of the data is designated
-// as the source. We only know this at this point for http requests and even
-// then it's hardly accurate. So, for put requests the src if the client.  
-// Ottherwise, we designate the server as the source.
+// as the source. So, the client is the source when it uploads data. Otherwise,
+// we designate the server as the source.
 //
    char bseg2[256];
    int len2;
-   if (appName && !strcmp(appName, "http-put"))
+   if (fromPeer)
       {len2 = snprintf(bseg2, sizeof(bseg2), ffFmt2,
                               clType, clIP, svIP, clPort, svPort);
       } else {
@@ -429,5 +473,10 @@ bool XrdNetPMarkFF::Start(XrdNetAddrInfo &addr)
 //
    fdOK = fdok;
    odOK = odok;
-   return Emit("start", utcBuff, "");
+   if (!Emit("start", utcBuff, "")) return false;
+
+// From time to time tell that the flow is ongoing, if so wanted
+//
+   Echo::Timer().Add(this);
+   return true;
 }

@@ -296,7 +296,7 @@ int TPCHandler::RunCurlWithStreamsImpl(XrdHttpExtReq &req, State &state,
         curl_handles.emplace_back(handles.back()->GetHandle());
     }
 
-    // Notify the packet marking manager that the transfer will start after this point
+    // Notify the flow marking manager that the transfer will start after this point
     rec.pmarkManager.startTransfer();
 
     // Create the multi-handle and add in the current transfer to it.

@@ -31,12 +31,14 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 #include <string_view>
 #include <strings.h>
   
 #include "XrdAcc/XrdAccAccess.hh"
 #include "XrdNet/XrdNetAddr.hh"
+#include "XrdNet/XrdNetPMarkCgi.hh"
 #include "XrdOuc/XrdOucPList.hh"
 #include "XrdOfs/XrdOfsSecurity.hh"
 #include "XrdOfs/XrdOfsStats.hh"
@@ -624,6 +626,7 @@ int XrdOfsTPC::Validate(XrdOfsTPC **theTPC, XrdOfsTPC::Facts &Args)
    const char *xProt = (!tpcSpr || strcmp("xroots",tpcSpr) ? "xroot" : tpcSpr);
    n = snprintf(myURL, myURLen, "%s://%s/%s?", xProt, tpcSrc, tpcLfn);
    char *cgiP = myURL+n;
+   char *cgi0 = cgiP;
    int   cgiL = myURLen-n;
    if (cgiL < 3) return Death(Args, "url too long", EINVAL);
 
@@ -638,6 +641,31 @@ int XrdOfsTPC::Validate(XrdOfsTPC **theTPC, XrdOfsTPC::Facts &Args)
       {if ((int)strlen(tpcSgi) >= cgiL)
           return Death(Args, "url too long", EINVAL);
        n = XrdOucTPC::copyCGI(tpcSgi, cgiP, cgiL);
+       cgiP += n;
+       cgiL -= n;
+      }
+
+// The open that starts the copy carries the flow id, and the bytes move
+// on the socket this URL opens. A flow id copyCGI already placed in that
+// URL is kept; the check reads the copied CGI, not the raw tpc.scgi text.
+// The last scitag.flow wins, including an empty one: FindCgi keeps that
+// value where XrdOucEnv would drop it, so scitag.flow=144&scitag.flow=
+// does not look like a kept 144. The value that travels is the integer which
+// getFlow returns, so client text is not copied into the source URL.
+   bool haveFlow = false;
+   if (cgiP != cgi0)
+      {const char *kept = 0;
+       size_t      klen = 0;
+       if (XrdNetPMarkCgi::FindCgi(cgi0, "scitag.flow", kept, klen))
+          haveFlow = klen > 0;
+      }
+   int envLen = 0, flow;
+   if (!haveFlow && Args.Env
+   &&  XrdNetPMarkCgi::getFlow(Args.Env->Env(envLen), flow))
+      {n = snprintf(cgiP, cgiL, "%sscitag.flow=%d",
+                    cgiP == cgi0 ? "" : "&", flow);
+       if (n < 0 || n >= cgiL)
+          return Death(Args, "url too long", EINVAL);
        cgiP += n;
        cgiL -= n;
       }

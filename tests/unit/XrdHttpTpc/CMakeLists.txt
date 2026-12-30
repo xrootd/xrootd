@@ -20,3 +20,18 @@ if(TARGET XrdServer)
       XrdUtils
   )
 endif()
+
+# The headers of the tested code need libcurl
+find_package(CURL)
+if(CURL_FOUND AND TARGET XrdUtils)
+  add_unit_tests(pmark
+    SOURCES
+      XrdHttpTpcPMarkManager.cc
+      ${PROJECT_SOURCE_DIR}/src/XrdHttpTpc/XrdHttpTpcPMarkManager.cc
+    LIBRARIES
+      XrdUtils
+      CURL::libcurl
+      OpenSSL::Crypto
+      OpenSSL::SSL
+  )
+endif()

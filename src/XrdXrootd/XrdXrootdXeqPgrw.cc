@@ -327,6 +327,7 @@ int XrdXrootdProtocol::do_PgRIO()
 //              xframt, ioOffset, ioOffset>>12);
 //     std::cerr<<trBuff<<std::flush;
        dlen  = xframt + (items * sizeof(uint32_t));
+       IO.File->Sent(PathID, xframt);
        if ((rc = Response.Send(pgrResp.rsp, infoLen, iov, items*2+1, dlen)) < 0)
           return rc;
 
@@ -371,6 +372,8 @@ int XrdXrootdProtocol::do_PgWrite()
 //
    IO.IOLen = Request.pgwrite.dlen;
              n2hll(Request.pgwrite.offset, IO.Offset);
+   IO.PgLen = IO.IOLen;
+   IO.PgOff = IO.Offset & pgPageMask;
    pathID   = Request.pgwrite.pathid;
    IO.Flags  = static_cast<unsigned short>(Request.pgwrite.reqflags);
 
@@ -512,6 +515,7 @@ do{if (isFresh)
 //
    if (!(csVec = pgwCtl->FrameInfo(csNum, buff, Quantum, argp)))
       return do_WriteNone(PathID, kXR_Impossible, "pgwrite logic error 2");
+   IO.File->Received(PathID, Quantum);
 
 // Convert checksums to host byte order
 //
