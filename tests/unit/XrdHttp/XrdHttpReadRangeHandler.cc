@@ -417,3 +417,30 @@ TEST(ReadRangeHandlerTest, MapsEachChunkOfTwoRangesToItsUserRange) {
     ASSERT_EQ(false, static_cast<bool>(error));
   }
 }
+
+TEST(ReadRangeHandlerTest, IgnoresTheHeaderForASignedPosition) {
+  for (const char *range : {"bytes=--5", "bytes=-+5", "bytes=+0-5",
+                            "bytes=0-+5", "bytes=0-1,--5"}) {
+    SCOPED_TRACE(range);
+    XrdHttpReadRangeHandler::Configuration cfg(4, 20, 200);
+    XrdHttpReadRangeHandler h(cfg);
+    h.ParseContentRange(range);
+    h.SetFilesize(10);
+    const XrdHttpReadRangeHandler::UserRangeList &ul = h.ListResolvedRanges();
+    EXPECT_TRUE(h.isFullFile());
+    ASSERT_EQ(1u, ul.size());
+    EXPECT_EQ(0, ul[0].start);
+    EXPECT_EQ(9, ul[0].end);
+  }
+}
+
+TEST(ReadRangeHandlerTest, Returns416ForASuffixRangeOfAnEmptyFile) {
+  XrdHttpReadRangeHandler::Configuration cfg(4, 20, 200);
+  XrdHttpReadRangeHandler h(cfg);
+  h.ParseContentRange("bytes=-5");
+  h.SetFilesize(0);
+  EXPECT_TRUE(h.ListResolvedRanges().empty());
+  const XrdHttpReadRangeHandler::Error &error = h.getError();
+  ASSERT_TRUE(static_cast<bool>(error));
+  EXPECT_EQ(416, error.httpRetCode);
+}
