@@ -122,7 +122,9 @@ const char   *myDomain   = "";
 ExpInfo      *expDflt = 0;
 
 char         *ffDest  = 0;
-int           ffEcho  = 0;
+int           ffEcho  = 0;      // Seconds between ongoing messages, 0 for none
+static
+const  int    ffEchoMin = 60;   // The least that the specification allows
 static
 const  int    ffPORT  = 10514;  // The default port
 int           ffPortD = 0;      // The dest  port to use
@@ -1024,7 +1026,7 @@ int XrdNetPMarkCfg::Parse(XrdSysError *eLog, XrdOucStream &Config)
 //
 // [[no]debug] [defsfile [[no]fail] {<path> | {curl | wget} [tmo] <url>}]
 // [domain {any | local | remote}] [[no]fail] [ffdest <udpdest>]
-// [ffecho <intvl>]
+// [ffecho <intvl>]  -> time between ongoing fireflies, none if < 30s, at least 60s
 // [map2act <ename> {default | {role | user} <name>} <aname>]
 // [map2exp {default | {path <path> | vo <vo>} <ename>}] [[no]trace]
 // [use {[no]flowlabel | flowlabel+ff | [no]firefly | [no]scitag}
@@ -1155,6 +1157,11 @@ do{if (!strcmp("debug", val) || !strcmp("nodebug", val))
           }
        if (XrdOuca2x::a2tm(*eLog,"ffecho interval", val, &ffEcho, 0)) return 1;
        if (ffEcho < 30) ffEcho = 0;
+       if (ffEcho > 0 && ffEcho < ffEchoMin)
+          {eLog->Say("Config warning: pmark ffecho '", val, "' is less than the "
+                     "minimum; using 60 seconds.");
+           ffEcho = ffEchoMin;
+          }
        continue;
       }
 

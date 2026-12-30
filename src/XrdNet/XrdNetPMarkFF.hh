@@ -32,6 +32,7 @@
 
 #include <cstdint>
 #include <cstring>
+#include <ctime>
 
 #include "XrdNet/XrdNetPMarkCfg.hh"
 #include "XrdNet/XrdNetSockAddr.hh"
@@ -65,6 +66,8 @@ virtual     ~XrdNetPMarkFF();
 
 private:
 
+class Echo;                      // The timer for ongoing fireflies
+
 struct sockStats
       {uint64_t bRecv;  // Bytes received
        uint64_t bSent;  // Bytes sent
@@ -91,5 +94,6 @@ int         sockFD   =-1;
 bool        fdOK     = false;
 bool        odOK     = false;
 bool        haveSrc  = false;
+time_t      echoTime = 0;        // Next ongoing firefly, protected by Echo
 };
 #endif

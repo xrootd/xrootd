@@ -100,7 +100,7 @@ firefly_endpoint() {
 #               <sent|received> <bytes> [--src-port P] [--dst-port P]
 #               [--application NAME] [--afi ipv4|ipv6|loopback] [--address IP]
 #               [--src-ip IP] [--dst-ip IP] [--select] [--sum]
-#               [--exact] [--socket] [--max-seconds S]
+#               [--exact] [--socket] [--max-seconds S] [--ongoing N]
 #
 # <bytes> is the minimum of usage.<direction>. A socket below that at
 # the start datagram must reach it by the end datagram. A socket already
@@ -117,7 +117,9 @@ firefly_endpoint() {
 # --dst-port are the known port of the flow. --select keeps this tag and
 # ignores any other tag in the slice. --exact requires the counter to go
 # from 0 to <bytes>, the file data of one flow. --max-seconds bounds the
-# time from start-time to end-time.
+# time from start-time to end-time. --ongoing is the number of ongoing
+# datagrams in each pair, 0 by default. Their usage is not 0 and does not
+# decrease.
 firefly_check() {
     local records=$1 offset=$2 exp=$3 act=$4 pairs=$5 direction=$6 bytes=$7
     shift 7

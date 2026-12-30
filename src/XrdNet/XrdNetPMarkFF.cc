@@ -30,10 +30,12 @@
 
 #include <cstdint>
 #include <stdio.h>
+#include <set>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <string>
+#include <utility>
 #include <unistd.h>
 #include <sys/socket.h>
 #include <sys/time.h>
@@ -46,6 +48,7 @@
 #include "XrdNet/XrdNetUtils.hh"
 #include "XrdOuc/XrdOucJson.hh"
 #include "XrdSys/XrdSysError.hh"
+#include "XrdSys/XrdSysPthread.hh"
 #include "XrdSys/XrdSysTrace.hh"
   
 /******************************************************************************/
@@ -140,18 +143,70 @@ extern const  char  *myHostName;
 using namespace XrdNetPMarkConfig;
 
 /******************************************************************************/
-/*                     T h r e a d   I n t e r f a c e s                      */
+/*                        O n g o i n g   T i m e r                           */
 /******************************************************************************/
-/*
-namespace
+
+// One job sends the ongoing fireflies of all flows. The mutex is held for one
+// firefly at a time, and the destructor of a flow takes it to leave the timer.
+// So a flow, its socket and its usage are valid while we use them.
+
+class XrdNetPMarkFF::Echo : public XrdJob
 {
-void *Refresh(void *carg)
-      {int intvl = *(int *)carg;
-       while(true) {XrdSysTimer::Snooze(intvl); XrdNetPMarkCfg::Ping();}
-      }
-XrdSysMutex ffMutex;
-}
-*/
+public:
+
+void Add(XrdNetPMarkFF *ff)
+        {if (ffEcho <= 0 || !Sched) return;
+         XrdSysMutexHelper mHelp(echoMutex);
+         Insert(ff);
+         if (!isArmed)
+            {isArmed = true;
+             Sched->Schedule((XrdJob *)this, ff->echoTime);
+            }
+        }
+
+void Del(XrdNetPMarkFF *ff)
+        {if (ffEcho <= 0 || !Sched) return;
+         XrdSysMutexHelper mHelp(echoMutex);
+         flows.erase({ff->echoTime, ff});
+        }
+
+void DoIt() override {while(Next()) {}}
+
+static Echo &Timer() {static Echo *echo = new Echo; return *echo;}
+
+private:
+
+     Echo() : XrdJob("pmark ongoing firefly") {}
+
+// The clock has a resolution of a second, so add one to never be early
+//
+void Insert(XrdNetPMarkFF *ff)
+           {ff->echoTime = time(0) + ffEcho + 1;
+            flows.insert({ff->echoTime, ff});
+           }
+
+bool Next()
+         {XrdSysMutexHelper mHelp(echoMutex);
+          if (flows.empty()) return isArmed = false;
+          auto it = flows.begin();
+          if (it->first > time(0))
+             {Sched->Schedule((XrdJob *)this, it->first);
+              return false;
+             }
+          XrdNetPMarkFF *ff = it->second;
+          flows.erase(it);
+          Insert(ff);
+          if (!ff->usage || !ff->usage->endTime)
+             {char utcBuff[40];
+              ff->Emit("ongoing", ff->getUTC(utcBuff, sizeof(utcBuff)), "");
+             }
+          return true;
+         }
+
+XrdSysMutex echoMutex;
+std::set<std::pair<time_t, XrdNetPMarkFF *>> flows; // Ordered by the time
+bool        isArmed = false;                        // The job is scheduled
+};
 
 /******************************************************************************/
 /* Private:                         E m i t                                   */
@@ -239,59 +294,15 @@ const char *XrdNetPMarkFF::getUTC(char *utcBuff, int utcBLen,
 }
 
 /******************************************************************************/
-/*                                  P i n g                                   */
-/******************************************************************************/
-/*
-void XrdNetPMarkCfg::Ping()
-{
-// Tell every registered task to send out a continuation
-//
-   ffMutex.Lock();
-   for (std::set<XdNetPMarkFF*> it = ffTasks.begin(); it!= ffTasks.end(); it++)
-???
-   ffMutex.UnLock();
-}
-*/
-/******************************************************************************/
-/*                              R e g i s t r y                               */
-/******************************************************************************/
-/*
-XrdNetMsg                          *XrdNetPMarkCfg::netMsg  = 0;
-std::set<XrdNetPMarkFF*>            XrdNetPMarkCfg::ffTasks;
-  
-void XrdNetPMarkCfg::Registry(XrdNetPMarkFF *ffobj, bool doadd)
-{
-// Add or delete ityem from task list
-//
-   ffMutex.Lock();
-   if (doadd) ffTasks.insert(ffObj);
-      else    ffTasks.erase(ffObj);
-   ffMutex.UnLock();
-}
-
-// This is firefly so we must get a netmsg object
-//
-   bool aOK;
-   netMsg = new XrdNetMsg(eLog, ffDest, aOK, true);
-   if (!aOK)
-      {eLog->Emsg("Config", "Unable to create UDP tunnel to", ffDest);
-       return 0;
-      }
-
-// If there is an interval, start a thread to handle continuations
-//
-   if (ffIntvl && XrdSysThread::Run(&tid,Refresh,(void *)&ffIntvl,0,"pmark")
-      {eDest->Emsg(epname, errno, "start pmark refresh timer");
-       return 0;
-      }
-*/
-
-/******************************************************************************/
 /*                            D e s t r u c t o r                             */
 /******************************************************************************/
   
 XrdNetPMarkFF::~XrdNetPMarkFF()
 {
+// No more ongoing messages from here on
+//
+   Echo::Timer().Del(this);
+
 // If all is well, emit the closing message
 //
    if (fdOK || odOK)
@@ -462,5 +473,10 @@ bool XrdNetPMarkFF::Start(XrdNetAddrInfo &addr)
 //
    fdOK = fdok;
    odOK = odok;
-   return Emit("start", utcBuff, "");
+   if (!Emit("start", utcBuff, "")) return false;
+
+// From time to time tell that the flow is ongoing, if so wanted
+//
+   Echo::Timer().Add(this);
+   return true;
 }

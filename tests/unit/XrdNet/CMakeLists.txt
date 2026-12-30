@@ -6,6 +6,7 @@ add_unit_tests(
     XrdNetMsg.cc
     XrdNetPMark.cc
     XrdNetPMarkCfg.cc
+    XrdNetPMarkFF.cc
   LIBRARIES
     XrdUtils
 )

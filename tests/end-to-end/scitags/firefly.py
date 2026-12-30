@@ -45,7 +45,7 @@ def parse(event):
         ctx = event["context"]
         usage = event["usage"]
         state = life["state"]
-        if state not in ("start", "end"):
+        if state not in ("start", "ongoing", "end"):
             raise FireflyError(f"flow-lifecycle state {state!r}")
         return {
             "state": state,
@@ -87,6 +87,9 @@ def load(path, offset, exp, act, select=False):
             slot = {}
             groups[key] = slot
             order.append(key)
+        if item["state"] == "ongoing":
+            slot.setdefault("ongoing", []).append(item)
+            continue
         if item["state"] in slot:
             raise FireflyError(
                 f"two {item['state']} datagrams for "
@@ -98,6 +101,7 @@ def load(path, offset, exp, act, select=False):
     for key in order:
         slot = groups[key]
         if "start" in slot and "end" in slot:
+            slot["start"]["ongoing"] = slot.get("ongoing", [])
             complete.append((slot["start"], slot["end"]))
         else:
             incomplete += 1
@@ -167,6 +171,18 @@ def check(args):
                 )
         before = start[args.direction]
         after = end[args.direction]
+        ongoing = start["ongoing"]
+        # A slow transfer can send more of them than expected
+        if len(ongoing) < args.ongoing or (ongoing and not args.ongoing):
+            problems.append(
+                f"{place}: {len(ongoing)} ongoing datagram(s), "
+                f"expected {f'at least {args.ongoing}' if args.ongoing else 'none'}"
+            )
+        if any(item["end"] for item in ongoing):
+            problems.append(f"{place}: ongoing datagram has an end-time")
+        counts = [item[args.direction] for item in [start, *ongoing, end]]
+        if ongoing and args.usage and (counts != sorted(counts) or not counts[1]):
+            problems.append(f"{place}: usage.{args.direction} is {counts}")
         # The bytes of a socket need SockStats. That is Linux TCP_INFO only;
         # elsewhere these counters are always zero. Metadata above still runs.
         if not args.usage:
@@ -257,6 +273,7 @@ def main():
     check_p.add_argument("--sum", action="store_true")
     check_p.add_argument("--exact", action="store_true")
     check_p.add_argument("--max-seconds", type=float)
+    check_p.add_argument("--ongoing", type=int, default=0)
     check_p.add_argument("--usage", action="store_true",
                          help="check the byte counters")
     check_p.add_argument("--socket", action="store_true",

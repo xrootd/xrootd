@@ -17,6 +17,8 @@
 #include <string>
 #include <unistd.h>
 
+namespace XrdNetPMarkConfig {extern int ffEcho;}
+
 namespace {
 
 const char *defs = R"({
@@ -53,15 +55,15 @@ std::string WriteFile(const std::string &text)
   return isOK ? path : "";
 }
 
-XrdNetPMark *Configure()
-{
-  static XrdSysLogger logger(STDERR_FILENO, 0);
-  static XrdSysError  eDest(&logger, "pmark_");
+XrdSysLogger logger(STDERR_FILENO, 0);
+XrdSysError  eDest(&logger, "pmark_");
 
-  std::string defsPath = WriteFile(defs);
-  std::string cfgPath  = WriteFile(directives + defsPath + "\n");
+// Parse the text of a configuration file.
+bool Parse(const std::string &text)
+{
+  std::string cfgPath = WriteFile(text);
   int         fd = open(cfgPath.c_str(), O_RDONLY);
-  bool        isOK = fd >= 0, fatal = false;
+  bool        isOK = fd >= 0;
 
   if (isOK) {
     XrdOucStream config(&eDest);
@@ -69,9 +71,17 @@ XrdNetPMark *Configure()
     while (config.GetMyFirstWord())
       if (XrdNetPMarkCfg::Parse(&eDest, config)) isOK = false;
   }
+  unlink(cfgPath.c_str());
+  return isOK;
+}
+
+XrdNetPMark *Configure()
+{
+  std::string defsPath = WriteFile(defs);
+  bool        isOK = Parse(directives + defsPath + "\n"), fatal = false;
+
   XrdNetPMark *pMark = XrdNetPMarkCfg::Config(&eDest, nullptr, nullptr, fatal);
   unlink(defsPath.c_str());
-  unlink(cfgPath.c_str());
   return isOK && !fatal ? pMark : nullptr;
 }
 
@@ -131,4 +141,18 @@ TEST_F(PMarkCfgTest, AnUnknownVoIsNotMarked)
 {
   Expect("dune", "production", "bob", 0, 0);
   Expect("dune atlas", "production production", "bob", 0, 0);
+}
+
+// The manual says that less than 30 seconds means none. The specification allows
+// an ongoing firefly each 60 seconds or more.
+TEST(PMarkEchoTest, TheIntervalIsNoneOrAtLeastAMinute)
+{
+  const struct {const char *text; int seconds;} cases[] = {
+    {"0", 0}, {"10", 0}, {"29", 0}, {"30", 60}, {"59", 60}, {"60", 60},
+    {"5m", 300}};
+
+  for (const auto &c : cases) {
+    ASSERT_TRUE(Parse(std::string("pmark ffecho ") + c.text + "\n"));
+    EXPECT_EQ(XrdNetPMarkConfig::ffEcho, c.seconds) << c.text;
+  }
 }
