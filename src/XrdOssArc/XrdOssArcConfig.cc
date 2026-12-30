@@ -810,7 +810,6 @@ bool XrdOssArcConfig::xqBkupPS(char* tval)
           {Conf-> EchoLine();
            return false;
           }
-       bkpMinF = -bkpMinF;
       } else {
        if (XrdOuca2x::a2sz(Elog,"backup minfree",tval,&bkpMinF,1))
           {Conf-> EchoLine();
