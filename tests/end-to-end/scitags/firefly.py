@@ -122,6 +122,10 @@ def check(args):
     skipped = 0
     for start, end in complete:
         place = where(start)
+        afi, address = args.afi, args.address
+        if afi == "loopback":
+            is_v6 = ":" in start["src"]
+            afi, address = ("ipv6", "::1") if is_v6 else ("ipv4", "127.0.0.1")
         # The pairing key does not include protocol or address family, and
         # the two datagrams are separate messages. Both must describe the
         # same TCP flow.
@@ -130,13 +134,13 @@ def check(args):
                 problems.append(
                     f"{place} {item['state']}: protocol {item['proto']}"
                 )
-            if item["afi"] != args.afi:
+            if item["afi"] != afi:
                 problems.append(
                     f"{place} {item['state']}: afi {item['afi']}, "
-                    f"expected {args.afi}"
+                    f"expected {afi}"
                 )
-        src_ip = args.src_ip if args.src_ip is not None else args.address
-        dst_ip = args.dst_ip if args.dst_ip is not None else args.address
+        src_ip = args.src_ip if args.src_ip is not None else address
+        dst_ip = args.dst_ip if args.dst_ip is not None else address
         if start["src"] != src_ip or start["dst"] != dst_ip:
             problems.append(
                 f"{place}: address {start['src']} -> {start['dst']}, "

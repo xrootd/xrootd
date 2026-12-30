@@ -24,7 +24,7 @@ KXR_AUTH, KXR_CLOSE, KXR_LOGIN = 3000, 3003, 3007
 KXR_OPEN, KXR_WRITE, KXR_READV = 3010, 3019, 3025
 KXR_PGWRITE = 3026
 KXR_OPEN_READ = 0x10
-KXR_OKSOFAR = 4000
+KXR_OKSOFAR, KXR_ATTN, KXR_WAITRESP = 4000, 4001, 4006
 ELEMENT = struct.Struct("!iiq")
 
 
@@ -45,6 +45,11 @@ def request(sock, code, params=b"", body=b""):
     while True:
         _, status, size = struct.unpack("!2sHi", receive(sock, 8))
         data = receive(sock, size)
+        if status == KXR_WAITRESP:
+            continue
+        if status == KXR_ATTN:  # The response that the server announced
+            _, status, _ = struct.unpack_from("!2sHi", data, 8)
+            data = data[16:]
         if status not in (0, KXR_OKSOFAR):
             return data[4:].rstrip(b"\0").decode(errors="replace"), payload
         payload.append(data)

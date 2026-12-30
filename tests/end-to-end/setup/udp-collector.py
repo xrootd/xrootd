@@ -60,7 +60,9 @@ def source_of(addr):
 
 # The source line is written first. A reader that has seen the datagram line
 # has already seen its source: the datagram file is never ahead of the source file.
-with open(outfile, "a", buffering=1) as out, open(outfile + ".from", "a", buffering=1) as src:
+# The encoding is given, as Python 3.6 takes ASCII from LC_ALL=C, and a binary
+# record of the monitoring would end the collector.
+with open(outfile, "a", buffering=1, encoding="utf-8") as out, open(outfile + ".from", "a", buffering=1) as src:
     while True:
         data, addr = sock.recvfrom(65536)
         text = data.rstrip(b"\x00").decode("utf-8", "replace")

@@ -43,6 +43,8 @@
 #include "XrdSys/XrdSysPlatform.hh"
 #include "XrdSys/XrdSysTimer.hh"
 #include "XrdCks/XrdCksData.hh"
+#include "XrdNet/XrdNetPMarkCfg.hh"
+#include "XrdNet/XrdNetPMarkCgi.hh"
 #include "XrdOuc/XrdOucCloneSeg.hh"
 #include "XrdOuc/XrdOucEnv.hh"
 #include "XrdOuc/XrdOucReqID.hh"
@@ -1552,6 +1554,18 @@ std::shared_ptr<XrdXrootdPMarks> XrdXrootdProtocol::getPMarks(bool isLocked)
 
 namespace
 {
+// The control connection of a third-party copy opens the file with the CGI key
+// tpc.stage, value copy. Text in another value does not count.
+//
+bool isCopyOpen(const char *opaque)
+{
+   const char *stage;
+   size_t      len;
+
+   return XrdNetPMarkCgi::FindCgi(opaque, "tpc.stage", stage, len)
+          && len == 4 && !memcmp(stage, "copy", 4);
+}
+
 struct OpenHelper
       {XrdSfsFile        *fp;
        XrdXrootdFile     *xp;
@@ -1873,12 +1887,15 @@ int XrdXrootdProtocol::do_Open()
 
 // Mark the flow that will carry this file. Each open is marked on its own, as
 // the files of a connection can belong to different experiments and activities.
+// The control connection of a third-party copy does not move the file, so it
+// has no flow.
 //
-   if (PMark) xp->pmFlow = getPMarks()->Open(*Client, fn, opaque, AppName,
-                                             usage == 'w');
+   bool isCopy = isCopyOpen(opaque);
+   if (PMark && !isCopy)
+      xp->pmFlow = getPMarks()->Open(*Client, fn, opaque, AppName, usage == 'w');
 
-// Tell the monitoring about the first mark of the user. This does not need
-// flow marking.
+// Tell the monitoring about the first mark of the user, also when it is that
+// of a copy. This does not need flow marking.
 //
    if (!pmDone && Monitor.Logins())
       {int eCode, aCode;
@@ -1886,7 +1903,10 @@ int XrdXrootdProtocol::do_Open()
           {eCode = xp->pmFlow->Experiment();
            aCode = xp->pmFlow->Activity();
            pmDone = true;
-          } else if (!PMark) pmDone = XrdNetPMark::getEA(opaque, eCode, aCode);
+          }
+          else if (!PMark) pmDone = XrdNetPMark::getEA(opaque, eCode, aCode);
+          else if (isCopy) pmDone = XrdNetPMarkCfg::getMark(*Client, fn, opaque,
+                                                            eCode, aCode);
        if (pmDone) Monitor.Report(eCode, aCode);
       }
 

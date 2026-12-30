@@ -98,7 +98,7 @@ firefly_endpoint() {
 
 # firefly_check <records> <offset> <experiment> <activity> <pairs>
 #               <sent|received> <bytes> [--src-port P] [--dst-port P]
-#               [--application NAME] [--afi ipv4|ipv6] [--address IP]
+#               [--application NAME] [--afi ipv4|ipv6|loopback] [--address IP]
 #               [--src-ip IP] [--dst-ip IP] [--select] [--sum]
 #               [--exact] [--socket] [--max-seconds S]
 #
@@ -111,6 +111,8 @@ firefly_endpoint() {
 # socket is 0/0 the minimum fails. --socket says that the counters are those
 # of the socket, as for an HTTP third-party copy, so the bytes are checked only
 # on Linux. --afi and --address default to an IPv4 client at 127.0.0.1.
+# --afi loopback accepts 127.0.0.1 and ::1, as a server that connects to
+# the other one uses IPv6 when the host has it.
 # --src-ip and --dst-ip override one side of that pair. --src-port and
 # --dst-port are the known port of the flow. --select keeps this tag and
 # ignores any other tag in the slice. --exact requires the counter to go
